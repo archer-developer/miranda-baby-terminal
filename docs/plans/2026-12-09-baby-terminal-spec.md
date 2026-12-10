@@ -1,0 +1,761 @@
+# Spec: Miranda Baby Terminal (MVP)
+
+> **PRD:** docs/prd/index.md
+> **PRD rev:** initial (no revision marker)
+> **Depends on:**
+> - docs/plans/2026-12-09-miranda-auth-extraction-plan.md (must ship first)
+> - the medical-card changes in §4.2 (must ship first)
+>
+> **Tier:** Full
+> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place.
+
+The PRD has no outcome IDs. This spec labels the PRD's items as follows and traces acceptance items to these labels:
+
+| ID | PRD item |
+|---|---|
+| P1 | Login by biometrics or password, same mechanism and key store as Miranda, keys managed in Miranda |
+| P2 | Main screen with big actions: start/end feeding with timer, diaper change, fell asleep/woke up with timer |
+| P3 | Bottom menu: Main, Baby's day, Medical card |
+| P4 | Baby's day: feeding, sleep and diaper stats for today and yesterday, visually separated |
+| P5 | Medical card: vitals, labs, recommendations, vaccinations (analog of the Miranda profile) |
+| C1 | Same technologies as Miranda |
+| C2 | All data via medical-card MCP tools; UI matches tool formats and lets the user give every needed field |
+| C3 | The app stores no data; the medical card is the single source of truth |
+| C4 | Miranda's design, friendlier and playful |
+| C5 | Light and dark themes |
+| C6 | Auto-refresh on screen open and app resume, plus a manual refresh button |
+| C7 | Loading indicator |
+| C8 | Detailed logs of user actions and medical-card requests/responses |
+| C9 | No LLM; fully deterministic |
+
+**Decisions taken (2026-12-09):**
+
+| Decision | Outcome |
+|---|---|
+| Architecture | A Go backend (BFF) plus a PWA in Miranda's stack |
+| Auth | Through `miranda-auth` with a static client token. The terminal only verifies identity and never unlocks keys. |
+| Children | Configured in the terminal; the medical card decides access |
+| Open feeding (D1) | Lives in the medical card as a feeding with no end time; closed by a new `medical.finish_feeding` tool |
+| Medical-card token | Per-token tool allowlist in the card |
+| Theme | Miranda's two-state toggle |
+| Undo (D3) | A 10 s "Отменить" toast after every log, start and finish, switchable off in Settings |
+| Language (D4) | en, be, ru, chosen in a Settings screen, which is also where the child is chosen |
+| Address (D2) | `https://baby.<MIRANDA_HOST>`: its own origin under Miranda's `rp_id` (`<MIRANDA_HOST>`), so existing passkeys work unchanged. Behind the host's Nginx reverse proxy. |
+
+## 1. Overview
+
+A small phone-first web app (installable PWA) for parents to log feedings, diaper changes and sleep with one tap, even at night. It shows today's and yesterday's totals as fixed charts and tables, and the child's medical card.
+
+- **Single source of truth:** everything is read from and written to the Miranda medical card.
+- **Cross-device:** a feeding or sleep can be started on one device, or by voice through Miranda, and finished on another.
+- **Own backend:** the app's backend holds the medical-card credentials and logs in through the shared `miranda-auth` service.
+
+## 2. Background & Motivation
+
+See the PRD. In short: voice or chat input through Miranda is inconvenient at night and for "how did the day go" questions. LLM-formatted answers also vary between runs, while parents want a stable visual format.
+
+## 3. API Contract
+
+### 3.1 Architecture and trust
+
+```
+Browser PWA  ──HTTPS, cookie──▶  baby-terminal backend (Go)  ──HTTPS, client token──▶  miranda-auth
+                                         │
+                                         └──HTTPS, terminal token, MCP Streamable HTTP──▶  miranda-medical-card /mcp
+```
+
+- **Secrets.** The backend is the only component holding secrets: its own `miranda-auth` client token, and its **own** medical-card token. The medical-card token is never shared with Miranda.
+- **Identity on MCP calls.**
+  - `userId` is always the logged-in username.
+  - `subjectId` is always a child from the terminal's config (`children[]`).
+  - The browser never sets `userId`. It can only pick which configured child to act on (§5.1).
+- **Access control is the medical card's job.**
+  - The card checks the child's `shared_with`/`writable_with` for `userId`.
+  - The card's per-token allowlist (§4.3) limits the terminal's token to the tools in §3.4 server-side. A compromised terminal therefore cannot call LLM tools or document tools.
+- **Trust boundary.** Within that boundary the card trusts the `userId` the terminal sends. The terminal sends only the username that `miranda-auth` verified.
+
+### 3.2 Terminal HTTP API (browser ↔ backend)
+
+**Format.** JSON in and out. Times sent to the browser are RFC 3339 with offset, in the selected child's timezone. Times from the browser are RFC 3339 with offset.
+
+**Authentication.**
+- All `/api/*` routes except the login routes need a session cookie that is valid per introspection; otherwise the response is `401 UNAUTHENTICATED`.
+- The cookie is `baby_terminal_session`: host-only, HttpOnly, Secure, SameSite=Lax. This name never collides with Miranda's `miranda_session` on the same host.
+
+**Child selection.**
+- Every data route takes a `child` query parameter, which must be a configured `children[].id`. Otherwise the response is `400 UNKNOWN_CHILD`.
+- With exactly one configured child, `child` is optional. With several, a missing `child` gives `400 CHILD_REQUIRED`.
+
+**Errors.** The error shape is `{"error":{"code","message"}}`.
+
+| Situation | Response |
+|---|---|
+| Medical card returns `USER_NOT_FOUND` | `403 NO_ACCESS`. The card uses this for "unknown caller", "no read" and "no write" alike (§5.1). |
+| Medical card returns another `INVALID_*` code | `422` with the same code |
+| `INVALID_*` on a state-changing route (`/api/feedings*`, `/api/sleeps/*`) | `409 STATE_CONFLICT` instead, with the card's code in `details.cause` (§5.5) |
+| Medical card unreachable or timing out (10 s) | `502 UPSTREAM_UNAVAILABLE` |
+| `miranda-auth` unreachable during introspection | `502 AUTH_UNAVAILABLE`. **Not** a 401, and the cookie is kept. |
+| `miranda-auth` `INVALID_CREDENTIALS` on password login | `401 INVALID_CREDENTIALS` |
+| `miranda-auth` `RATE_LIMITED` on password login | `429 RATE_LIMITED`, passing `Retry-After` through; the login page says "too many attempts, try again in N min" |
+| `miranda-auth` `INVALID_ASSERTION` or `INVALID_CEREMONY` on passkey login | `401 PASSKEY_FAILED`; the login page offers to try again (a new begin) |
+| `miranda-auth` `ORIGIN_NOT_ALLOWED` or `BAD_CREDENTIAL` | `400 PASSKEY_FAILED` (a misconfiguration or a broken browser; logged at `Warn`) |
+
+**Routes.**
+
+| Route | Input | Output |
+|---|---|---|
+| `GET /healthz` | n/a | `200 ok` (no auth, no detail) |
+| `GET /login`, `GET /` | n/a | HTML shells (Go templates); `/` redirects to `/login` without a session |
+| `GET /sw.js`, `GET /static/v<hash>/**`, `GET /static/manifest.webmanifest` | n/a | Unauthenticated. Content-hashed cache-forever static files, as in Miranda. |
+| `POST /api/auth/password` | `{username, password}` | `{user}` + `Set-Cookie`. Relays to `miranda-auth /v1/login/password`. As a `key_release: false` client, the login only verifies the password; it never unlocks a key. |
+| `POST /api/auth/webauthn/begin` | `{}` | `{challenge_id, public_key_options}`. Relays `miranda-auth /v1/webauthn/login/begin`, which takes **no body**. ~~The backend adds its own `public_origin` from config.~~ *Superseded (rev 3): there is no `origin` parameter. `miranda-auth` reads the origin from the browser's `clientDataJSON` at finish and checks it against this client's `allowed_origins`; the ceremony is bound to the `baby-terminal` client.* |
+| `POST /api/auth/webauthn/finish` | `{challenge_id, credential}` | `{user}` + `Set-Cookie`. Relays `{challenge_id, credential}` unchanged. Never unlocks. The PWA **must not request the PRF extension** (no `extensions.prf` in `navigator.credentials.get()`); if a browser sends PRF results anyway, `miranda-auth` ignores them and logs a warning. |
+| `POST /api/auth/logout` | `{}` | `{}`. Clears the cookie, calls `/v1/logout`, evicts the introspection cache entry. |
+| `GET /api/session` | n/a | `{user, children:[{id, displayName, birthDate, timezone}]}` from config |
+| `GET /api/state` | n/a | `{serverTime, openFeeding?, openSleep?, staleSleep?, lastFeeding?, lastDiaper?, lastSleepEnd?}` (§5.2–5.3) |
+| `POST /api/feedings/start` | `{type: breast\|expressed_milk\|formula, breastSide?, offeredMl?, formulaName?, startedAt?}` | `{feeding}` |
+| `POST /api/feedings/finish` | `{feedingId, endedAt?, breastSide?, leftMinutes?, rightMinutes?, eatenMl?, offeredMl?, formulaName?, note?}` | `{feeding}` |
+| `POST /api/feedings` | a full `FeedingEntryInput` (instant log: water, solids, a past bottle) | `{feeding}` |
+| `POST /api/diapers` | `{type, changedAt?, stoolColor?, stoolConsistency?, note?}` | `{diaper}` |
+| `POST /api/sleeps/start` | `{type?: nap\|night\|auto (default auto), place?, startedAt?}` | `{sleep}` |
+| `POST /api/sleeps/finish` | `{endedAt?, wakeups?}` | `{sleep}` |
+| `GET /api/days` | n/a | `{today: DayStats, yesterday: DayStats, generatedAt}` (§5.4) |
+| `DELETE /api/entries/{kind}/{id}` | kind ∈ `feeding\|diaper\|sleep` | `{deleted}` |
+| `GET /api/medcard` | n/a | `{profile, plannedActions, vitalSigns, errors?, generatedAt}` |
+| `POST /api/client-log` | `{events:[{ts, screen, action, child?, details?}]}` (≤50 per call; more → 400) | `204` |
+
+### 3.3 Upstream: `miranda-auth`
+
+The contract is in the extraction plan §4.2 (rev 3, implemented by Plan A). The terminal is client `baby-terminal` with `key_release: false`, which means:
+- logins from it **verify the credentials only**: no keyring unlock or bootstrap;
+- its sessions never affect a key's lock state;
+- it cannot call passkey management or `/v1/keys` (`403 FORBIDDEN`).
+
+*Superseded (rev 3): earlier drafts of this section and §3.2 assumed `login/begin {origin}`, a separate `prf_output` field rejected with `PRF_NOT_ALLOWED`, `CHALLENGE_EXPIRED`, `display_name` and `credentials/delete → {deleted}`. None of these exist.* The parts of the final contract the terminal uses:
+
+| Call | Request | Response | Errors the terminal handles |
+|---|---|---|---|
+| `POST /v1/login/password` | `{username, password}` | `{session_token, expires_at, key_bearing, user:{username, full_name?}}` (`key_bearing` is always false for this client) | `INVALID_CREDENTIALS` 401, `RATE_LIMITED` 429 + `Retry-After` |
+| `POST /v1/webauthn/login/begin` | no body | `{challenge_id, public_key_options}` | `WEBAUTHN_DISABLED` 404 |
+| `POST /v1/webauthn/login/finish` | `{challenge_id, credential}` | as password login | `INVALID_CEREMONY` 401 (expired, reused, or begun by another client), `INVALID_ASSERTION` 401, `ORIGIN_NOT_ALLOWED` 403, `BAD_CREDENTIAL` 400 |
+| `POST /v1/sessions/introspect` | `{session_token}` | `{active, user?, expires_at?}` | none (`{"active":false}` covers every inactive case) |
+| `POST /v1/logout` | `{session_token}` | `{}` | none (idempotent) |
+| `GET /v1/info` | n/a | `{webauthn_enabled}` | |
+| any | | | `UNAUTHORIZED_CLIENT` 401 (wrong client token: logged at `Error`, the browser gets `502 AUTH_UNAVAILABLE`) |
+
+The display name for the UI is `user.full_name`, falling back to `user.username`. The rate limit counts failures per (username, `baby-terminal`), so failures here never lock the user out of Miranda.
+
+### 3.4 Upstream: medical-card tool allowlist
+
+**Allowed** (deterministic, no LLM):
+- `medical.log_feeding`, `medical.finish_feeding` (new, §4.2), `medical.list_feedings`, `medical.delete_feeding`
+- `medical.log_diaper`, `medical.list_diapers`, `medical.delete_diaper`
+- `medical.log_sleep`, `medical.finish_sleep`, `medical.list_sleeps`, `medical.delete_sleep`
+- `medical.profile`, `medical.planned_actions`, `medical.list_vital_signs`
+
+The terminal enforces this list client-side (S-17), and the card enforces the same list server-side through the terminal token's `allowed_tools` (§4.3).
+
+**Transport:**
+- Official `github.com/modelcontextprotocol/go-sdk` `StreamableClientTransport`, client name `miranda-baby-terminal`.
+- Bearer token from the env var named by `medical_card.token_env`.
+- TLS with a pinned `ca_cert`.
+- Per-call timeout 10 s. Reconnect on session loss.
+- Results are decoded from `StructuredContent` into typed structs.
+
+## 4. Data Model
+
+### 4.1 The terminal stores no domain data (C3)
+
+- **No database file.**
+- **Browser storage:** UI preferences only, per device:
+  - `localStorage` keys `baby-terminal-theme` (`light|dark`), `baby-terminal-last-login-method`, `baby-terminal-child` and `baby-terminal-undo` (`on|off`, default `on`);
+  - the cookie `baby_terminal_lang` (`en|be|ru`), which the server reads to render the HTML shells in the right language.
+- **Service worker:** network-only, like Miranda's `sw.js`. It caches nothing, including the app shell. The static files are cached by HTTP cache headers, and `/api/*` responses are never cached.
+- **Backend memory:** only the introspection cache (≤60 s) and the MCP client session.
+- **Browser memory:** a per-child, per-screen store (stale-while-revalidate) so tab switches don't show skeletons again. It is cleared on logout and on reload.
+
+### 4.2 Medical-card change: `medical.finish_feeding` (prerequisite, in `miranda-medical-card`)
+
+There is no schema change: `journal_feeding.ended_at` is already nullable. A feeding is **started** with the existing `medical.log_feeding`, with every field known at start and no `endedAt`. This works the same from Miranda by voice and from the terminal.
+
+**New tool `medical.finish_feeding`**
+
+- **Input:**
+  - `userId` (required);
+  - `subjectId?`;
+  - `feedingId?` (default: the subject's most recent feeding with no `endedAt` that started within the last 4 h);
+  - `endedAt?` (default now);
+  - `breastSide?` (breast only: `left|right|both`);
+  - `leftMinutes?`, `rightMinutes?`, `eatenMl?`, `offeredMl?`, `formulaName?`, `note?`.
+- **Output:** a `FeedingOutput`.
+- **Write access:** needs `writable_with`, same as `log_feeding`. Another user's or an unknown id behaves exactly like not-found.
+
+**Rules:**
+1. The target must exist and have no `endedAt`. Otherwise `INVALID_FEEDING`, with the message "already finished" or "no open feeding".
+2. Allowed types are `breast`, `expressed_milk` and `formula`. Other types give `INVALID_FEEDING`.
+3. **Merge.** Fields given override the stored ones. The merged row is validated with the same rules as `log_feeding`:
+   - `endedAt` must be later than `startedAt` and at most 4 h after it;
+   - fields must belong to the type;
+   - `leftMinutes` and `rightMinutes` must be 1..120, and must not contradict `breastSide`;
+   - `eatenMl` must be 0..500 and ≤ `offeredMl`.
+4. **Breast minutes default.** If no minutes are given and `breastSide` is `left` or `right`, that side gets `round((endedAt − startedAt)/1 min)`, clamped to 1..120. For `both`, both minutes are required, else `INVALID_FEEDING`.
+5. **Concurrency guard.** The write is `UPDATE … WHERE id=? AND user_id=? AND ended_at IS NULL`. 0 rows affected gives `INVALID_FEEDING` "already finished". When two devices finish at once, exactly one succeeds.
+6. **No duplicate check** on finish. No LLM, no profile rebuild.
+
+**Other medical-card changes:**
+- **Storage:** `FeedingRepository.Finish(ctx, id, userID string, patch FeedingPatch) (Feeding, error)`.
+- **Docs:** `docs/domain/15-feeding.md` §4 ("нет редактирования" → "закрытие через `finish_feeding`"), `docs/mcp/11-journals.md` (the new tool), and the tool list in `docs/mcp/01-overview.md`.
+- **Miranda's LLM:** the tool description tells Miranda's model to use `finish_feeding` for "закончила кормить" instead of logging the feeding again.
+- **Unchanged:** `medical.ask`'s FeedingProvider (a feeding without an end time is already a valid row) and duplicate detection in `log_feeding`.
+
+### 4.3 Medical-card change: per-token tool allowlist (prerequisite)
+
+- **Config:** the medical card gains `auth.tokens[]: {name, token_env, allowed_tools?}`.
+- **Behaviour:**
+  - an empty `allowed_tools` means all tools, so Miranda's token keeps today's behaviour;
+  - a call to a tool outside the token's list returns an MCP tool error `FORBIDDEN_TOOL`;
+  - `tools/list` returns only the allowed tools.
+- **Backward compatibility:** the existing `auth_token_env` keeps working as an implicit `{name: default}` entry.
+- **Validation:** `validate()` rejects duplicate names and unknown tool names.
+
+### 4.4 Open-entity definitions (terminal side)
+
+- **Open feeding:** a `list_feedings` entry (window `yesterday..today`) with:
+  - no `endedAt`;
+  - no `leftMinutes`, `rightMinutes` or `eatenMl`;
+  - type `breast`, `expressed_milk` or `formula`;
+  - a start within the last 4 h.
+
+  If several match (e.g. voice and terminal both started one), `openFeeding` is the most recent and `/api/state` adds `extraOpenFeedings: n`.
+  A matching feeding older than 4 h is not "open". It appears in the Day list as "без окончания" with the action "Указать окончание", which calls `finish_feeding` with `feedingId` and a required `endedAt`.
+- **Open sleep:** a `list_sleeps` entry (window `today-2..today`) with `open: true`.
+  - If its elapsed time is over 16 h, it is reported as `staleSleep` instead of `openSleep` (§5.3).
+  - An open sleep older than the window is detected through the card's "another sleep is already open" error (§5.3).
+
+## 5. Business Logic & Rules
+
+### 5.1 Identity and access
+
+**`userId`** is the auth username for every call. Deploy-time check: every parent's auth username must equal a medical-card `users[].id`. A mismatch shows the user "Нет доступа", indistinguishable from a real refusal; the README for the deploy says so.
+
+**Children** come from the terminal config (`children[]`: `id`, `display_name`, `birth_date`, `timezone`).
+- Each `id` is the medical card's id for that child and is sent as `subjectId`.
+- Each `timezone` must equal the card's `users[].timezone` for that child (a deploy-time check).
+
+**Access probe.**
+- On login and every `/api/session`, the backend probes each configured child with `list_diapers` (`limit: 1`, today) as the user.
+- Children answering `USER_NOT_FOUND` are **omitted** from `/api/session`, so names of children the user can't read are never shown.
+- Probe results are cached per session for 10 min.
+- If no child remains, the app shows a single screen "Нет доступа ни к одному малышу" with a logout button.
+
+**Write access** cannot be probed without writing. The first `403 NO_ACCESS` on a write marks the child read-only for this session in browser memory:
+- write buttons are disabled and show "Только просмотр";
+- delete actions are hidden.
+
+**Child selection** (in Settings, §7.8):
+- With one visible child, it is never rendered.
+- With several, it sits in the header.
+- The selection is stored in `baby-terminal-child`; a stored id that is not in `/api/session` falls back to the first child.
+- With one visible child, Settings shows that child but no choice.
+- With several, the header shows the selected child's name; tapping it opens Settings.
+
+### 5.2 Feeding
+
+**Start** ("Начать кормление") opens a type picker: Грудь, Сцеженное молоко, Смесь, Вода, Прикорм. The last-used type is highlighted; any choice takes one tap.
+
+| Type | What happens |
+|---|---|
+| Грудь | A second row asks Левая / Правая / Обе. The tap calls `POST /api/feedings/start {type: breast, breastSide}` → `log_feeding` with no `endedAt`. |
+| Сцеженное молоко / Смесь | Starts at once. An optional `offeredMl` and (formula) `formulaName` can be set in the same sheet before "Начать"; the last-used formula name is prefilled. |
+| Вода / Прикорм | Not timed. Opens the instant form (`POST /api/feedings`): water needs `eatenMl`; solids need `foods[]` with `food` and an optional `eatenG` and `firstTime`. |
+
+**Timer:**
+- elapsed time since `startedAt`, with a clock offset recomputed from each response's `serverTime` (ticks measured with `performance.now()`);
+- the started side is shown for breast;
+- there is **no side-switch button**: the side split is entered at finish (see Out of Scope).
+
+**Finish** ("Окончить кормление") opens a sheet for `openFeeding.feedingId`, prefilled:
+- **Breast:**
+  - side defaults to the started side, changeable to Обе;
+  - one side: the minutes default to the elapsed time;
+  - Обе: two minute steppers that default to half of the elapsed time each.
+- **Bottle/formula:** `eatenMl` (required) and `offeredMl`, both with step 10, plus `formulaName`.
+- **All types:** "Изменить время окончания" and an optional note.
+
+"Сохранить" calls `POST /api/feedings/finish`. "Удалить кормление" (with an in-app confirmation) calls `DELETE /api/entries/feeding/{id}`.
+
+**Limits** are prevented in the UI as well as checked by the card:
+- minutes are clamped to 1..120 with a warning;
+- an elapsed time over 4 h forces the end-time picker, with a maximum of start + 4 h;
+- `eatenMl` must be 0..500 and ≤ `offeredMl`.
+
+**Cross-device:** a feeding started by voice or on another phone appears as `openFeeding` after the next state fetch, and can be finished here.
+
+### 5.3 Diaper and sleep
+
+**Diaper** ("Поменять подгузник") opens a sheet with four big buttons:
+- Мокрый (`wet`) and Сухой (`dry`) log immediately;
+- Грязный (`dirty`) and Смешанный (`mixed`) open optional stool color and consistency chips (the card's exact enums), then "Сохранить".
+
+**Sleep:**
+- "Заснул" calls `log_sleep` with no `endedAt` and `type: auto`. A place is optional; the last-used place is preselected.
+- With an open sleep, the button shows "Проснулся" and a timer.
+- "Проснулся" calls `finish_sleep`, which needs no id. For a night sleep the sheet optionally asks for `wakeups`.
+
+**Stale sleep** (elapsed > 16 h, `staleSleep`):
+- The button reads "Незакрытый сон с {time}".
+- A tap opens a sheet with "Когда проснулся?" (a required time picker within start + 16 h) and "Удалить этот сон".
+- Such a sleep is never offered for one-tap finish.
+
+**Sleep older than the fetch window.** If "Заснул" returns `STATE_CONFLICT` with the card's "already open" cause and `/api/state` shows no open sleep, the UI opens the same sheet. In this case it calls `finish_sleep` with the chosen `endedAt`; no id is needed.
+
+**Time correction.** Every log, start and finish sheet has "Изменить время":
+- a date + time picker, native `<input type="datetime-local">`, defaulting to now;
+- at most +1 h into the future, as the card allows;
+- dates across midnight are allowed.
+
+**Feeding and sleep are independent.** Both can be open at once, and the main screen shows both timers (§7).
+
+### 5.4 Day statistics (P4)
+
+The backend computes these deterministically in Go, porting the rules of `miranda-medical-card/internal/ask/{feeding,diaper,sleep}_provider.go` and ADR 013 §5.2.
+
+**Windows.** A day is `00:00–24:00` in the child's timezone. Today's window ends at `now`.
+
+**Fetches:**
+- `list_feedings` and `list_diapers` with `yesterday..today`;
+- `list_sleeps` with `yesterday-1..today`;
+- `limit=200` each;
+- `truncated` sets `incomplete=true`.
+
+**`DayStats` fields:**
+
+| Field | Contents |
+|---|---|
+| `date` | the day |
+| `feedings` | `{count, byType, breastMinutes:{left,right}, ml:{expressed_milk,formula,water}, solidsGrams, lastAt?, open?}`. `count` includes open and unfinished feedings; minutes and ml only count what is recorded. |
+| `sleep` | `{totalMinutes, napMinutes, nightMinutes, count, longestMinutes, open?: {startedAt, elapsedMinutes}}` |
+| `awakeMinutes` | window minutes − sleep minutes in the window |
+| `diapers` | `{count, byType:{wet,dirty,mixed,dry}, lastAt?}` |
+| `entries[]` | `{kind, id, startedAt, endedAt?, summary, loggedBy?, unfinished?}`, chronological |
+| `incomplete` | true when a fetch was truncated |
+
+**Sleep rules:**
+- minutes are split across days by overlap;
+- `count` and `longest` go to the day the sleep started;
+- an open sleep adds elapsed minutes up to now, **capped at 16 h**, and sets `open`;
+- a stale sleep adds nothing.
+
+**Midnight.** The client re-requests `/api/days` when its local date in the child's timezone changes while the screen is visible.
+
+### 5.5 Conflicts, retries and concurrency
+
+**`409 STATE_CONFLICT`:**
+- the client refetches `/api/state` at once;
+- it shows the toast "Состояние изменилось на другом устройстве";
+- it closes the sheet only if the entity it targeted is now gone or closed; otherwise it keeps the sheet and its values.
+
+**Finishing an already-finished entity** (another parent was faster): the conflict toast plus a refetch. No error dialog.
+
+**Timeout or 502 on a write:**
+- the client refetches `/api/state`, and the Day screen if it is loaded, before re-enabling the button;
+- the toast says "Не удалось проверить, сохранилось ли — проверьте список";
+- there is no automatic retry.
+
+**Double taps:** an action button is disabled from tap until its request settles.
+
+**Child binding:** each sheet and request is bound to the child selected when the sheet was opened.
+- The sheet header shows the child's name when there are several children.
+- Switching child closes open sheets (after confirmation if values were entered).
+- Responses for a child other than the current one are discarded.
+
+**Expired session:** a `401` while a sheet is open keeps the sheet's values in memory, shows a re-login overlay, and after login re-validates the user. If the same user logs back in, the sheet stays open for resubmission. If a different user logs in, the sheet is discarded.
+
+### 5.6 Medical card screen (P5)
+
+Read-only. `GET /api/medcard` calls these in parallel; each failure is reported in `errors[section]`:
+- `medical.profile` (json, all sections);
+- `medical.planned_actions` (`includeResolved: false`);
+- `medical.list_vital_signs` (weight and height, `limit: 100`).
+
+Sections:
+1. Витальные показатели: the latest values, plus weight and height history tables.
+2. Предстоящее: planned actions by due date, overdue first and highlighted.
+3. Прививки: done, newest first.
+4. Анализы: the latest results.
+5. Рекомендации: nutrition guidance and non-vaccination planned actions.
+6. Аллергии, Диагнозы, Лекарства: shown only when non-empty.
+
+### 5.7 Refresh and loading (C6, C7)
+
+**Triggers:**
+- a screen is opened;
+- `visibilitychange` → visible (debounced 1 s, and skipped on `/login`);
+- the refresh button;
+- after each successful write (state, plus Day if it is in the store);
+- the midnight rollover (§5.4).
+
+**Request handling:**
+- concurrent identical requests are coalesced;
+- a superseded request is aborted (`AbortController`);
+- a refresh never resets an open sheet.
+
+No background polling.
+
+**Loading:**
+- a global thin progress bar while any request is in flight;
+- skeletons only when the store has no data for that child and screen;
+- otherwise the previous data stays visible, dimmed.
+
+### 5.8 Logging (C8)
+
+- **Output:** `slog` text handler to stdout and to `logs/miranda-baby-terminal.log` (lumberjack). Level, dir, size and backups come from config.
+- **Every inbound request:** `method`, `path`, `user`, `child?`, `status`, `duration_ms`, `request_id`.
+- **Every MCP call:** `tool`, `user`, `subject`, `request_id`, `duration_ms`, `error_code?` at Info. The full arguments and structured result at Debug.
+- **Every `miranda-auth` call:** endpoint, `user?`, result code, duration.
+- **Client log:** `/api/client-log` events are logged at Info with `source=client`. The PWA batches them and flushes on `visibilitychange` → hidden.
+- **Never logged:** passwords, cookies, session tokens, bearer tokens and WebAuthn bodies. They are wrapped in a redacting type at decode.
+
+### 5.9 Undo (D3)
+
+When `baby-terminal-undo` is on, every successful write shows a toast for 10 s, e.g. "✓ Подгузник записан · Отменить". Tapping "Отменить" reverts the action:
+
+| Action | Revert |
+|---|---|
+| Diaper log, instant feeding, feeding start, sleep start | `DELETE /api/entries/{kind}/{id}` for the entry just created |
+| Feeding finish, sleep finish | Delete the closed entry, then re-create it open with its original start fields (`log_feeding` without `endedAt` and amounts / `log_sleep` without `endedAt`). The entry gets a new id, and `loggedBy` becomes the current user. If the re-create fails (e.g. another sleep was opened meanwhile), the closed entry is re-logged as it was and the UI shows an error. |
+
+**Rules:**
+- Only the latest action can be undone; a new action replaces the toast.
+- Undo is bound to the child and the user who performed the action.
+- The toast disappears on child switch or logout.
+- Undo calls go through the normal routes, so they are logged and conflict-handled (§5.5).
+- When undo is off, a plain confirmation toast without a button is shown instead.
+
+### 5.10 No LLM (C9)
+
+- No `miranda-llm` or LLM SDK in the module graph.
+- Only the §3.4 tools are called (enforced in the terminal and in the card).
+
+## 6. Entry Points & User Flows
+
+- **Path A, first open or no session:** `/login`.
+  - The biometric button is primary and the password form secondary.
+  - The last method used is remembered in `baby-terminal-last-login-method`.
+  - Success → Main for the selected child.
+- **Path B, installed PWA with a valid session:** Main → `/api/state` → the buttons reflect the open feeding and sleep.
+- **Path C, resume from background:** the current screen refreshes (§5.7).
+- **Path D, tab bar:** Главный `#/`, День малыша `#/day`, Медкарта `#/card` (hash router as in Miranda). An unknown hash falls back to `#/`.
+- **Path E, started elsewhere:** a feeding or sleep started by voice through Miranda or on another phone shows up as open after the next fetch and can be finished here.
+- **Path F, Settings:** the gear icon in the header → `#/settings` (§7.8). Settings is not a tab: the bottom bar keeps the PRD's three items.
+- **Logout:** Settings → "Выйти". This clears the in-memory store; device preferences (theme, language, child, undo) are kept.
+
+## 7. UI States & Layout
+
+### 7.1 Shell
+
+- **Layout:**
+  - viewport meta with `viewport-fit=cover`;
+  - a header with `pt-[env(safe-area-inset-top)]`: the child's name and age (tappable with several children), the refresh button, the theme toggle and the settings gear;
+  - content;
+  - a fixed bottom tab bar, 64 px plus `env(safe-area-inset-bottom)`, with three tabs (icon plus label) (P3);
+  - the content gets bottom padding equal to the bar height plus the inset.
+- **New code:** Miranda has no bottom bar, so this is new. It reuses the router's `[data-nav-link]` active-state toggling.
+- **Layering:** sheets and dialogs mount outside the router container, so a tab switch doesn't unmount them; they sit above the tab bar with their own safe-area padding. Toasts sit above the tab bar. The browser Back button closes an open sheet before it navigates.
+- **Screen lifecycle:** each screen's `unmount` clears its timers and listeners.
+
+### 7.2 Main screen
+
+- Three full-width buttons, each at least 96 px high: Feeding, Diaper, Sleep. Each shows a secondary line, e.g. "последнее: 14:20 (2 ч 05 мин назад)".
+- An open feeding or sleep turns its button into the active state: "Окончить кормление (левая)" / "Проснулся", a large timer and its accent color.
+- Both can be active at once. The layout fits two active buttons, the diaper button, the header and the tab bar on a 360×640 viewport without scrolling.
+- `extraOpenFeedings > 0` shows a small "+n незавершённых" link to the Day list.
+
+### 7.3 Day screen
+
+Two visually separate blocks, "Сегодня" (top) and "Вчера" (below, with a muted header) (P4). Each block has:
+- summary cards for Еда, Сон and Подгузники;
+- a 24-hour strip chart (sleep bars, feeding dots, diaper ticks, and a now-line today);
+- an entry list. Tapping an entry opens a detail sheet with "Удалить" and, for an unfinished feeding, "Указать окончание". There are no swipe or long-press gestures.
+
+### 7.4 Med card screen
+
+Collapsible sections from §5.6. Empty sections show "Пока нет данных".
+
+### 7.5 State precedence (per screen, highest wins)
+
+1. no access to any child (a full screen);
+2. offline: `navigator.onLine === false` or an `offline` event shows the "Нет связи" banner, and write buttons are disabled;
+3. `502 UPSTREAM_UNAVAILABLE` / `AUTH_UNAVAILABLE` shows the banner "Медкарта недоступна" with "Повторить", and the last data is kept;
+4. read-only for this child: the "Только просмотр" chip, with writes disabled;
+5. loading (a skeleton on the first load, otherwise the progress bar);
+6. `incomplete` shows a warning chip;
+7. populated or empty (a friendly illustration).
+
+The offline banner and the 502 banner are never shown together. Offline wins.
+
+### 7.6 Theme (C4, C5)
+
+- **Mechanism:** Miranda's two-state toggle mechanism:
+  - the `.dark` class on `<html>`;
+  - the inline pre-paint script in both shells, which falls back to `prefers-color-scheme` until the first toggle;
+  - the `fouc-lock`.
+  The storage key is `baby-terminal-theme`.
+- **Tokens:** Miranda's semantic tokens, plus `--color-feed`, `--color-sleep` and `--color-diaper` in light and dark variants.
+- **Theme colors:** a terminal-specific `theme-color` per theme, kept in sync between `theme.js` and the pre-paint script.
+- **Style:** rounder corners, an emoji or illustration per action, playful empty-state copy.
+- **Night:** in dark theme, large surfaces use the darkest palette.
+
+### 7.7 PWA
+
+- **Manifest:**
+  - `name` "Малыш", `short_name` "Малыш", with its own icons, distinct from Miranda's;
+  - `start_url` "/", `scope` "/";
+  - `orientation` `portrait-primary`.
+- **Service worker:** network-only. The push and notification handlers are not copied.
+
+### 7.8 Settings screen
+
+Route `#/settings`, opened by the gear icon in the header. It is not one of the three tabs; the bottom bar stays visible, with no tab active. Rows, top to bottom:
+
+1. **Малыш:** only with several visible children. A radio list of names and ages; the selected one is checked.
+2. **Язык / Мова / Language:** English, Беларуская, Русский (each in its own language).
+3. **Отмена последнего действия:** a switch, default on, with a one-line explanation.
+4. **Тема:** Светлая / Тёмная, the same state as the header toggle.
+5. **Аккаунт:** the logged-in user's name and "Выйти".
+
+**Localization.**
+- All UI strings live in `static/i18n/{en,be,ru}.json`, following Miranda's `internal/webui/i18n/locales` structure, and are used by both the Go templates and the JS.
+- Enum labels (feeding types, diaper types, stool colors, places) are translated.
+- Medical-card content (diagnosis names, recommendations, lab names) is shown exactly as stored, untranslated.
+
+## 8. Component Behavior
+
+| Component | Trigger | Behavior / defaults |
+|---|---|---|
+| Feeding type picker | "Начать кормление" | Bottom sheet; last-used type highlighted. Breast → side row (Левая / Правая / Обе); bottle/formula → optional offered ml and formula name + "Начать"; water/solids → instant form |
+| Finish feeding sheet | "Окончить кормление" | Prefilled (§5.2); "Сохранить" disabled until valid; "Удалить кормление" with confirmation |
+| Diaper sheet | "Поменять подгузник" | Four big buttons; stool chips only for dirty/mixed |
+| Sleep finish sheet | "Проснулся" (night sleep) or stale sleep | `wakeups` stepper (night); a required time for stale sleep; "Удалить этот сон" for stale sleep |
+| Time picker | "Изменить время" | `datetime-local`, default now, at most +1 h |
+| Entry detail sheet | Tap an entry in the Day list | Details plus "Удалить" (with confirmation); "Указать окончание" for an unfinished feeding |
+| Child list (Settings) | Settings, or a tap on the child's name in the header | Lists the visible children as radio items; choosing one closes open sheets (§5.5), returns to the previous screen and loads that child's store or a fresh fetch |
+| Language selector (Settings) | Settings | English / Беларуская / Русский; applies at once with no reload of data (strings are swapped client-side and the cookie is updated for the shells) |
+| Undo toggle (Settings) | Settings | "Отмена последнего действия" on/off, default on |
+| Undo toast | After a successful log, start or finish | §5.9; above the tab bar; one toast at a time (a new action replaces it, and the previous action can no longer be undone) |
+| Refresh button | Tap | Spins while loading; disabled during the request |
+| Confirmation dialogs | Delete, discard sheet | In-app dialog, never `window.confirm` |
+
+## 9. Settings & Configuration
+
+**User-facing** (per device; §7.8):
+- theme: the two-state toggle, as in Miranda, also reachable from the header;
+- language: en, be or ru;
+- child: only with several visible children;
+- undo toast: on or off.
+
+**Deployment config** (`config/config.yaml.dist`, skeleton conventions):
+
+| Key | Default |
+|---|---|
+| `http_addr` | `127.0.0.1:8796` (behind Nginx) |
+| `tls.enabled` | `true` (prod behind the reverse proxy: `false`, as Miranda does) |
+| `tls.cert_dir` | `data/tls` |
+| `public_origin` | required, https (prod: `https://baby.<MIRANDA_HOST>`) |
+| `auth.url` | `https://127.0.0.1:8795` |
+| `auth.token_env` | `MIRANDA_AUTH_CLIENT_TOKEN_BABY_TERMINAL` |
+| `auth.ca_cert` | none |
+| `auth.introspect_cache_ttl` | `60s` |
+| `medical_card.url` | `https://127.0.0.1:8791/mcp` |
+| `medical_card.token_env` | `MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL` |
+| `medical_card.ca_cert` | none |
+| `medical_card.timeout` | `10s` |
+| `children[]` | required, non-empty: `{id, display_name, birth_date, timezone}` |
+| `logging.level` | `info` |
+| `logging.dir` | `logs` |
+| `logging.max_size_mb` | none |
+| `logging.max_backups` | none |
+
+`validate()` rejects:
+- an empty `children`;
+- an empty or duplicate child `id`;
+- an invalid `timezone` or `birth_date`;
+- a `public_origin` that is not https.
+
+Startup is fatal if either token env var is empty.
+
+### 9.1 Build & deploy (same as the sibling services)
+
+**Repo layout** (from `miranda-service-skeleton`):
+- module `github.com/archer-developer/miranda-baby-terminal`, binary `cmd/miranda-baby-terminal`;
+- `config/config.yaml.dist` is tracked; `config/*.yaml` and `.env` are gitignored;
+- `.env.example`, `data/.gitkeep`, `logs/.gitkeep`;
+- `.golangci.yml` with the skeleton's linter set.
+
+**Makefile:**
+- targets `build`, `run`, `fmt`, `lint`, `test` (`-race`), `check` (fmt + lint + test), `tools`, `deploy`;
+- plus `css`: Tailwind v4 standalone CLI downloaded by `make tools` into `bin/`, as in Miranda's `scripts/build-css.sh` and `download-tailwindcli.sh`;
+- `build` and `deploy` run `css` first, so the embedded `styles.css` is always fresh.
+
+**`scripts/deploy.sh`** is the skeleton's script, filled in:
+- Inputs: `MIRANDA_DEPLOY_HOST` is required, never hardcoded. `remote_dir`, `service_name` and `binary_name` are `miranda-baby-terminal`.
+- Build: CSS, then cross-compile `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` to `dist/miranda-baby-terminal-linux-amd64`.
+- Unit: write the `systemd --user` unit (`WorkingDirectory=%h/miranda-baby-terminal`, `Restart=on-failure`).
+- Install: `scp` the binary as `.new`, then an atomic `mv`; then `daemon-reload`, `enable --now`, `restart`.
+- Checks: the linger check and warning, then a post-restart health check `curl -fsS http://127.0.0.1:8796/healthz` (plain HTTP on loopback behind Nginx; with `tls.enabled: true` it uses `https` and `-k`, as `miranda-medical-card/scripts/deploy.sh` does) with 5 retries; the script exits non-zero on failure.
+- Never touches `config/*.yaml`, `.env`, `data/` or `logs/` on the host.
+- No `setcap` is needed: the terminal binds an unprivileged loopback port, and Nginx owns 443.
+
+**Documentation:** `README.md` documents first-deploy steps:
+- copy `config.yaml.dist` → `config/config.yaml`;
+- create `.env` with both tokens;
+- register client `baby-terminal` in `miranda-auth` and the terminal token in the medical card's `auth.tokens[]`;
+- the deploy-time identity and timezone checks from §5.1.
+
+Also `CLAUDE.md` in the family shape, including "What's deliberately not here".
+
+### 9.2 Address, TLS and reverse proxy (D2)
+
+Real host details (host, domains, proxy paths, certificate names) are kept out of this repository on purpose. Below, `<MIRANDA_HOST>` is Miranda's public host name, which is also its WebAuthn `rp_id`.
+
+**Address.** The terminal is served at `https://baby.<MIRANDA_HOST>`.
+- It is a subdomain of the `rp_id`, so existing passkeys work unchanged.
+- It resolves to the same address as Miranda.
+
+**Reverse proxy.** The host already runs an Nginx reverse proxy that terminates TLS and proxies Miranda over plain HTTP on loopback. The terminal follows the same pattern:
+- in production: `http_addr: 127.0.0.1:8796`, `tls.enabled: false`;
+- Nginx proxies `https://baby.<MIRANDA_HOST>` → `http://127.0.0.1:8796`;
+- session cookies still carry `Secure`, because the browser only ever sees https.
+
+**Template.** The repo tracks only a template, `deploy/nginx/baby.conf.example`, with placeholders:
+
+```nginx
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name baby.<MIRANDA_HOST>;
+
+    ssl_certificate     <CERT_DIR>/fullchain.pem;
+    ssl_certificate_key <CERT_DIR>/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    location / {
+        proxy_pass http://127.0.0.1:8796;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+**Steps** (manual; `deploy.sh` doesn't touch the proxy or certificates). The README describes them generically:
+1. Let the proxy's port-80 server answer ACME challenges for `baby.<MIRANDA_HOST>`.
+2. Add `baby.<MIRANDA_HOST>` to the existing certificate (or issue a new one). Passkeys and PWA install need a trusted certificate; a self-signed one is not enough.
+3. Install the filled-in template in the proxy's config directory, validate (`nginx -t`), and reload.
+
+**Isolation from Miranda.**
+- Both apps use host-only cookies (no `Domain` attribute), so Miranda's session cookie is never sent to the terminal and vice versa. A test asserts the terminal never sets `Domain`.
+- Storage, the service worker and the manifest are per-origin and therefore separate.
+
+**Logs.** The client IP is taken from `X-Real-IP` only when the request comes from loopback.
+
+## 10. Open Questions
+
+- None blocking. The host setup was verified on 2026-12-10; the details are deliberately not recorded in this repo.
+
+## 11. Out of Scope
+
+- **Side tracking:** in-feeding side switching and segment tracking (the side split is entered at finish).
+- **Editing:** editing finished entries (only delete and re-log); `edit_last_sleep` is not exposed.
+- **More journals:** logging vitals, symptoms or documents, and fetal movements.
+- **Offline:** offline queueing and an offline app shell.
+- **Notifications:** push notifications and reminders.
+- **Account management:** passkey or password management (stays in Miranda's Profile screen).
+- **Several children at once:** a combined multi-child view (one selected child at a time).
+- **Charts:** anything beyond the 24-hour strip and the vital-sign history tables.
+- **Who finished:** a "finished by" attribution on feedings (the card has `loggedBy` only for the creator).
+
+## 12. Acceptance Checklist
+
+### API
+- [ ] S-1 [API] `POST /api/auth/password` relays to `miranda-auth` as client `baby-terminal` and sets the `baby_terminal_session` cookie (host-only, HttpOnly, Secure, SameSite=Lax) (P1)
+- [ ] S-2 [API] `POST /api/auth/webauthn/begin` and `/finish` relay to `miranda-auth` discoverable login: begin with no body, finish with `{challenge_id, credential}` unchanged; the PWA's `navigator.credentials.get()` call never requests the PRF extension (P1)
+- [ ] S-3 [API] Data routes reject an unconfigured `child` (`400 UNKNOWN_CHILD`); `child` defaults to the only child when one is configured and is required (`400 CHILD_REQUIRED`) when several are (P1)
+- [ ] S-4 [API] Every `/api/*` route except the login routes returns `401` without a session that is valid per introspection; an unreachable `miranda-auth` returns `502 AUTH_UNAVAILABLE` and keeps the cookie (P1)
+- [ ] S-5 [API] Introspection results are cached ≤60 s, and logout evicts the entry and calls `/v1/logout` (P1)
+- [ ] S-6 [API] `GET /api/state` returns `serverTime`, `openFeeding`, `extraOpenFeedings`, `openSleep`, `staleSleep`, `lastFeeding`, `lastDiaper`, following the §4.4 definitions (P2)
+- [ ] S-7 [API] Card `USER_NOT_FOUND` → `403 NO_ACCESS`; card `INVALID_*` on a state route → `409 STATE_CONFLICT` with `details.cause`, and on other routes → 422; card down or timing out → `502 UPSTREAM_UNAVAILABLE` (C2)
+- [ ] S-8 [API] `GET /api/days` returns `{today, yesterday}` `DayStats` with the §5.4 fields (P4)
+- [ ] S-9 [API] `GET /api/medcard` returns profile, planned actions and vital signs, with per-section `errors` (P5)
+- [ ] S-10 [API] `DELETE /api/entries/{kind}/{id}` calls the matching `medical.delete_*` (C2)
+- [ ] S-11 [API] `POST /api/client-log` accepts ≤50 events (400 otherwise) and returns 204 (C8)
+- [ ] S-12 [API] `/healthz`, `/sw.js`, `/static/**` and the manifest are served without auth; `/healthz` returns no version or config (C1)
+- [ ] S-13 [API] `/api/session` omits children for which the access probe returns `USER_NOT_FOUND`, and caches probe results for 10 min (P1)
+- [ ] S-72 [API] Password login maps `miranda-auth` `INVALID_CREDENTIALS` → `401 INVALID_CREDENTIALS` and `RATE_LIMITED` → `429 RATE_LIMITED` with the upstream `Retry-After` header (P1)
+- [ ] S-73 [API] Passkey login maps `INVALID_ASSERTION` and `INVALID_CEREMONY` → `401 PASSKEY_FAILED`, and `ORIGIN_NOT_ALLOWED`/`BAD_CREDENTIAL` → `400 PASSKEY_FAILED` (P1)
+
+### Data
+- [ ] S-14 [DATA] The terminal persists no domain data; the browser stores only the §4.1 preference keys and the `baby_terminal_lang` cookie; the service worker is network-only (C3)
+- [ ] S-15 [DATA] (medical card) `medical.finish_feeding` sets `endedAt` and merged fields on a feeding with no `endedAt`, through `UPDATE … AND ended_at IS NULL`; a second concurrent finish gets `INVALID_FEEDING` (P2, C3)
+- [ ] S-16 [DATA] (medical card) `finish_feeding` without `feedingId` targets the most recent feeding with no end time that started within 4 h; with none → `INVALID_FEEDING` (P2)
+- [ ] S-17 [DATA] (medical card) `finish_feeding` validates the merged row with `log_feeding`'s rules (4 h, 1..120 min, fields per type, `eatenMl` ≤ `offeredMl`); it rejects `water` and `solids`; for a single breast side it defaults the minutes to the elapsed time; for `both` it requires minutes (P2, C2)
+- [ ] S-18 [DATA] (medical card) `finish_feeding` honors `writable_with`; another user's or an unknown `feedingId` behaves exactly like not-found (`Test*_UserIsolation`) (P1)
+- [ ] S-19 [DATA] (medical card) `auth.tokens[].allowed_tools` restricts `tools/call` (`FORBIDDEN_TOOL`) and `tools/list`; the legacy `auth_token_env` still works with all tools (C9)
+- [ ] S-20 [DATA] (medical card) Docs updated: `15-feeding.md` §4, `11-journals.md`, the `01-overview.md` tool list; the `finish_feeding` description steers Miranda's model to it for "закончила кормить" (C2)
+
+### Logic
+- [ ] S-21 [LOGIC] `userId` is always the session username and `subjectId` is always a configured child; the browser cannot set either beyond choosing a configured child (P1, C2)
+- [ ] S-22 [LOGIC] The MCP client refuses any tool outside §3.4 before a network call, tested against every LLM tool name (C9)
+- [ ] S-23 [LOGIC] The module graph contains no `miranda-llm` or LLM SDK (a `go list -deps` test) (C9)
+- [ ] S-24 [LOGIC] Breast start sends `log_feeding` with `type`, `breastSide` and no `endedAt` or minutes; bottle/formula start may include `offeredMl` and `formulaName` (P2, C2)
+- [ ] S-25 [LOGIC] Open feeding = no `endedAt`, no `leftMinutes`/`rightMinutes`/`eatenMl`, type breast/expressed_milk/formula, start within 4 h; a voice-logged bottle with `eatenMl` is never open (P2)
+- [ ] S-26 [LOGIC] A feeding started through Miranda (voice) is shown as open and finished by the terminal, covered by a test with a fake card (P2)
+- [ ] S-27 [LOGIC] Water and solids log instantly via `log_feeding` with no timer (P2, C2)
+- [ ] S-28 [LOGIC] "Заснул" → `log_sleep` without `endedAt`; "Проснулся" → `finish_sleep` (P2)
+- [ ] S-29 [LOGIC] An open sleep over 16 h is reported as `staleSleep`, never one-tap finished, and adds nothing to totals (P2, P4)
+- [ ] S-30 [LOGIC] Diaper `wet`/`dry` carry no stool fields; `dirty`/`mixed` accept only the card's enums (C2)
+- [ ] S-31 [LOGIC] Day windows use the child's `timezone`, and today ends at `now` (P4)
+- [ ] S-32 [LOGIC] A sleep from 22:00 yesterday to 06:00 today gives 120 min yesterday and 360 min today, with `count` on yesterday (P4)
+- [ ] S-33 [LOGIC] An open sleep adds its elapsed minutes, capped at 16 h, to today and sets `sleep.open` (P4)
+- [ ] S-34 [LOGIC] `list_sleeps` is fetched from `yesterday-1` (P4)
+- [ ] S-35 [LOGIC] `truncated` sets `incomplete=true` (P4)
+- [ ] S-36 [LOGIC] `awakeMinutes` = window minutes − sleep minutes in the window (P4)
+- [ ] S-37 [LOGIC] Every request and MCP call is logged with `request_id`, `user`, `duration_ms`; MCP arguments and results are logged at Debug (C8)
+- [ ] S-38 [LOGIC] Secrets (password, cookie, session token, bearer tokens, WebAuthn bodies) never appear in logs (a captured-log test) (C8)
+- [ ] S-39 [LOGIC] Startup fails on an empty token env var or a failed `validate()`
+- [ ] S-40 [LOGIC] Card and auth TLS use the pinned `ca_cert`; no `InsecureSkipVerify`
+- [ ] S-62 [LOGIC] `scripts/deploy.sh` requires `MIRANDA_DEPLOY_HOST`, builds CSS and a static `linux/amd64` binary, installs a `systemd --user` unit, swaps the binary atomically, warns when linger is off, and exits non-zero if `/healthz` fails after 5 tries
+- [ ] S-63 [LOGIC] `scripts/deploy.sh` never writes `config/*.yaml`, `.env`, `data/` or `logs/` on the host
+- [ ] S-64 [LOGIC] `make check` (fmt + lint + `test -race`) passes; the Makefile has `css` and `tools` targets that download the Tailwind standalone CLI (no Node)
+- [ ] S-71 [LOGIC] `deploy/nginx/baby.conf.example` (placeholders only: no real host, paths or IPs) proxies 443 to `http://127.0.0.1:8796`; the README documents the certificate and reload steps generically; `public_origin` comes from the gitignored config; the terminal's cookies have no `Domain` attribute (a test checks this) (P1)
+- [ ] S-65 [LOGIC] `README.md` documents the first deploy (config, `.env`, client registration in `miranda-auth` and the medical card, identity and timezone checks); `CLAUDE.md` follows the family shape
+
+### UI
+- [ ] S-41 [UI] The bottom tab bar has Главный, День малыша, Медкарта with the active state, respects the safe-area inset, and content is never hidden under it (P3)
+- [ ] S-42 [UI] The main screen shows three large buttons; open feeding and open sleep each show an active button with a live timer, and both fit together on a 360×640 viewport (P2)
+- [ ] S-43 [UI] Timers are correct after a reload and on a second device (state comes from the server, with clock skew corrected by `serverTime`) (P2, C3)
+- [ ] S-44 [UI] The type picker offers Грудь (Левая / Правая / Обе), Сцеженное молоко, Смесь, Вода, Прикорм (C2)
+- [ ] S-45 [UI] The finish sheet prefills breast minutes from elapsed time (split in half for Обе), requires `eatenMl` for bottle/formula, blocks invalid values, and forces an end time when elapsed exceeds 4 h (P2, C2)
+- [ ] S-46 [UI] The stale-sleep sheet requires a wake-up time within 16 h, or offers deletion (P2)
+- [ ] S-47 [UI] `409 STATE_CONFLICT` refetches state and shows "Состояние изменилось на другом устройстве" (P2)
+- [ ] S-48 [UI] A timeout or 502 on a write refetches state before re-enabling the button, with no automatic retry (P2)
+- [ ] S-49 [UI] With one visible child, Settings shows no choice; with several, Settings lists them, the choice persists in `baby-terminal-child`, switching closes sheets and discards responses for the previous child, and the header name opens Settings (P2, P4, P5)
+- [ ] S-50 [UI] The first `403 NO_ACCESS` on a write puts the child into read-only mode (writes disabled, "Только просмотр"); having no visible children shows the no-access screen with logout (P1)
+- [ ] S-51 [UI] The Day screen shows "Сегодня" and "Вчера" as separate blocks with summary cards, a 24-hour strip and an entry list; an entry tap opens a detail sheet with delete and "Указать окончание" (P4)
+- [ ] S-52 [UI] The Med card screen shows the §5.6 sections, with overdue items highlighted and "Пока нет данных" when a section is empty (P5)
+- [ ] S-53 [UI] Refetch on screen open, `visibilitychange` (debounced, not on `/login`), the refresh button, after writes and at midnight; identical requests are coalesced and superseded ones aborted; open sheets are never reset (C6)
+- [ ] S-54 [UI] A global progress bar shows while any request is in flight; the pressed button is disabled with a spinner; data already in the store stays visible, dimmed, instead of a skeleton (C7)
+- [ ] S-55 [UI] Screen states follow the §7.5 precedence; the offline and 502 banners are never shown together (C6, C7)
+- [ ] S-56 [UI] A 401 with an open sheet keeps its values, shows a re-login overlay, and keeps the sheet only if the same user logs back in (P1)
+- [ ] S-57 [UI] Two-state theme toggle with Miranda's mechanism and the `baby-terminal-theme` key; no flash on load; feed/sleep/diaper accents in both themes (C4, C5)
+- [ ] S-58 [UI] The login page offers biometric login (primary) and a password form, and remembers the last method (P1)
+- [ ] S-74 [UI] On `429 RATE_LIMITED` the login page shows "too many attempts, try again in N min" (N = `Retry-After` rounded up to minutes), in the selected language (P1)
+- [ ] S-59 [UI] Settings has "Выйти"; logout clears the in-memory store and keeps device preferences (P1)
+- [ ] S-66 [UI] Settings (`#/settings`, opened from the header gear, not a tab) has language, child (several children only), undo toggle, theme and logout (P3)
+- [ ] S-67 [UI] Every UI string exists in `en`, `be` and `ru` locale files (a test fails on missing keys); a language change applies immediately and persists in `baby_terminal_lang`; dates, times and durations use `Intl` for the chosen locale
+- [ ] S-68 [UI] The default language is the best `Accept-Language` match among en/be/ru, falling back to `ru`
+- [ ] S-69 [UI] With undo on, every successful log, start and finish shows a 10 s "Отменить" toast; tapping it reverts the action as in §5.9 and refreshes state; with undo off, a plain confirmation toast is shown
+- [ ] S-70 [LOGIC] Undo of a finish deletes the closed entry and re-creates it open with the same start fields; if the re-create fails, the UI shows an error and the closed entry is restored (P2)
+- [ ] S-60 [UI] UI actions (action taps, sheet confirm and cancel, tab and child switches, settings changes, undo, refresh) are sent to `/api/client-log` (C8)
+- [ ] S-61 [UI] The frontend is vanilla-JS ES modules with Tailwind v4 built by the standalone CLI, embedded in the Go binary; no Node toolchain; the manifest has its own name and icons, and there is no push code (C1)
