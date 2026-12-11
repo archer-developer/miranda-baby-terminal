@@ -6,6 +6,8 @@
 >
 > Rev 3 aligns §4 with Plan A (`docs/plans/2026-12-10-miranda-auth-service-plan.md`) after its review: the final API contract and error codes, atomic key locking, the last-slot guard, `storage.require_existing`, client-bound ceremonies, the rate-limit details, and the relay requirements for Plan C (§5.2).
 >
+> 2026-12-11 (owner decision, Plan C): §4.1, §4.2 and §4.3 now state miranda-auth's real logout rule for expired sessions (E2): logging out an expired session the reaper hasn't removed yet locks the key when it was the last key-bearing one; only an already-reaped session locks nothing.
+>
 > **Driver:** `miranda-baby-terminal` (docs/prd/index.md) must log in with the same passwords and passkeys as Miranda and use one key store managed from Miranda's UI.
 > **Consumer spec:** docs/plans/2026-12-09-baby-terminal-spec.md
 
@@ -79,7 +81,7 @@ session_ttl: 720h
 session_reaper_interval: 1m
 keys:
   lock_on_expiry: false                   # production; code default true (see §4.3)
-login_rate_limit: { max_failures: 5, window: 15m, per_client_global_max: 50 }
+login_rate_limit: { max_failures: 5, window: 15m, per_client_global_max: 10 }  # production value (owner decision, 2026-12-11)
 clients:
   - id: miranda
     token_env: MIRANDA_AUTH_CLIENT_TOKEN_MIRANDA
@@ -107,7 +109,7 @@ storage:
 
 At startup an empty client token, or two clients with the same token value, is fatal.
 
-**`keys.lock_on_expiry`.** When true (the built-in default), session expiry locks the key and `/v1/keys` requires a live key-bearing session (the strict §4.3 rule). When false (production), expiry never locks the key and `/v1/keys` needs only an unlocked key, so voice, Telegram, HA and scheduled jobs keep key access until logout or a restart, as today. Logout locks after the user's last live key-bearing session in both modes.
+**`keys.lock_on_expiry`.** When true (the built-in default), session expiry locks the key and `/v1/keys` requires a live key-bearing session (the strict §4.3 rule). When false (production), expiry never locks the key and `/v1/keys` needs only an unlocked key, so voice, Telegram, HA and scheduled jobs keep key access until logout or a restart, as today. In both modes logout locks when it ends the user's last key-bearing session, also an expired one the reaper hasn't removed yet (§4.3).
 
 **`storage.require_existing`.** When true (production), startup fails if either database file is missing, instead of creating an empty one. An empty `keyring.db` would make the next login mint a new master key, and everything encrypted under the old key would be lost. The default is false (tests and local runs).
 
@@ -134,7 +136,7 @@ Rules for every endpoint:
 | `POST /v1/webauthn/login/begin` | none (no body) | `{challenge_id, public_key_options}` | The ceremony is bound to the calling client. Single-use challenge, 5 min TTL, swept when abandoned. `WEBAUTHN_DISABLED` 404 when passkeys are off. |
 | `POST /v1/webauthn/login/finish` | `{challenge_id, credential}` | same as password login | `credential` is the browser's `PublicKeyCredential` JSON, PRF extension results included. Checks, in order: `clientDataJSON.origin` ∈ the client's `allowed_origins` (`ORIGIN_NOT_ALLOWED` 403; unparsable credential `BAD_CREDENTIAL` 400); the ceremony exists, is unexpired, unused and was begun by this client (`INVALID_CEREMONY` 401); the assertion verifies (`INVALID_ASSERTION` 401). PRF output unlocks the key (`UnlockWithPRF`) **only for `key_release` clients**; from other clients it is ignored with a `Warn` (not rejected), and their browser code must not request PRF. |
 | `POST /v1/sessions/introspect` | `{session_token}` | `{active, user?, expires_at?, key_bearing?}` | Exactly `{"active":false}` for unknown, expired or logged-out sessions, and for a session of **another client**. `key_bearing` is omitted when false. |
-| `POST /v1/logout` | `{session_token}` | `{}` | Idempotent, also for an expired session. §4.3 lock rule. |
+| `POST /v1/logout` | `{session_token}` | `{}` | Idempotent, also for an expired session. §4.3 lock rule: logging out an expired session that the reaper hasn't removed yet locks the key if it was the user's last key-bearing session; a token the reaper already removed is unknown, and its logout locks nothing. |
 | `POST /v1/webauthn/register/begin` | `{session_token}` | `{public_key_options}` | **`key_release` clients only** (`FORBIDDEN` 403); `INVALID_SESSION` 401. |
 | `POST /v1/webauthn/register/finish` | `{session_token, credential, nickname}` | credential info `{id, nickname, …}` | Origin check as for login. `REGISTRATION_FAILED` 400. |
 | `POST /v1/webauthn/register/probe-begin` | `{session_token, credential_id}` | `{public_key_options}` | `credential_id` is base64url. `UNKNOWN_CREDENTIAL` 404. |
@@ -151,17 +153,17 @@ Rules for every endpoint:
 
 > A user's master key is unlocked **if and only if** that user has at least one active `key_bearing` session.
 
-That is the strict rule, `keys.lock_on_expiry: true` (the built-in default). Production runs `keys.lock_on_expiry: false` (§4.1). There the key stays unlocked from login until an explicit logout ends the user's last live `key_bearing` session, or until a restart: expiry never locks it and `/v1/keys` needs no live session.
+That is the strict rule, `keys.lock_on_expiry: true` (the built-in default). Production runs `keys.lock_on_expiry: false` (§4.1). There the key stays unlocked from login until an explicit logout ends the user's last `key_bearing` session (live, or expired but not yet removed by the reaper), or until a restart: expiry never locks it and `/v1/keys` needs no live session.
 
 - **Created:** by a password or PRF login from a `key_release` client that leaves the key in the cache.
 - **Ended:** by any of the following, after which the key is locked if no `key_bearing` session remains for that user:
-  - explicit logout;
+  - explicit logout, also of an **expired** session the reaper (every `session_reaper_interval`, 1 min) hasn't removed yet: it ends that session like a live one, so if no other live `key_bearing` session remains the key is locked, in both modes. Only a session the reaper has already removed locks nothing (the token is unknown by then; the logout is a no-op). With `keys.lock_on_expiry: false` that means a user whose last key-bearing session expired and was reaped keeps the key unlocked until a later logout or a restart;
   - TTL expiry, enforced by a reaper every `session_reaper_interval` (and `/v1/keys` refuses an expired session's key even before the reaper runs), only with `keys.lock_on_expiry: true`;
   - a process restart, which clears everything.
 - **Never affected by terminal sessions.**
 - **Atomic per user.** The session store runs the keyring calls itself under a per-username lock: unlock-and-create, destroy-and-lock, and reap-and-lock can't interleave for the same user. The lock is per user, not global, so one user's Argon2id unlock never delays another user's login.
 
-This differs from today's behaviour. Today any explicit logout locks the user's key (`webui/auth.go:176-179`), even while another session of that user is still live, and expiry never locks it. Under this rule only the end of the user's last `key_bearing` session locks the key. With `keys.lock_on_expiry: true` expiry locks it too; with the production `false` expiry never locks it, as today. So in production the only difference from today is that logout locks only when it ends the user's last live `key_bearing` session.
+This differs from today's behaviour. Today any explicit logout locks the user's key (`webui/auth.go:176-179`), even while another session of that user is still live, and expiry never locks it. Under this rule only the end of the user's last `key_bearing` session locks the key. With `keys.lock_on_expiry: true` expiry locks it too; with the production `false` expiry never locks it, as today. So in production there are two differences from today: logout locks only when it ends the user's last live `key_bearing` session, and logging out an expired session that the reaper hasn't removed yet locks the key when it was the user's last key-bearing one (today expiry and such a logout never lock). Plan C pins both against the real service (its edge table E1 and E2, `TestChar_Logout_LocksKeyOnlyWithTheLastSession`, `TestChar_Logout_AfterExpiryLocksTheKey`).
 
 Tests (Plan A):
 - `TestKeyLockInvariant_UnderConcurrentLoginLogout` (with `-race`)
@@ -273,7 +275,7 @@ Miranda's browser code and its `/api/webauthn/*` routes stay as they are (§3); 
 
 Plan C must cover each row with a relay test.
 
-**Login lockout (new for Miranda, intentional).** Today Miranda has no login rate limit. After cutover all of Miranda's password logins reach `miranda-auth` through the single `miranda` client and without the user's IP, so five wrong passwords for one user lock that user out of Miranda for up to 15 minutes, and 50 failures across all usernames lock every Miranda password login for that window. This is accepted: unknown usernames never count towards a user's limit, passkey login is not rate-limited, and Plan C shows the `429` as "too many attempts, try again in N min".
+**Login lockout (new for Miranda, intentional).** Today Miranda has no login rate limit. After cutover all of Miranda's password logins reach `miranda-auth` through the single `miranda` client and without the user's IP, so five wrong passwords for one user lock that user out of Miranda for up to 15 minutes, and 10 failures across all usernames lock every Miranda password login for that window (`per_client_global_max: 10`, lowered from the shipped default of 50 by the owner on 2026-12-11). This is accepted: unknown usernames never count towards a user's limit, passkey login is not rate-limited, and Plan C shows the `429` as "too many attempts, try again in N min".
 
 **Users unknown to Miranda.** If a login succeeds for a user that `miranda-auth` knows but Miranda's own registry does not (a config mismatch), Miranda must immediately log that session out (`POST /v1/logout`) and show the login error, instead of keeping an orphan session (and, for a key-bearing session, an unlocked key) that nothing uses.
 
