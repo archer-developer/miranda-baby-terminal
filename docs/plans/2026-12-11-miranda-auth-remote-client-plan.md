@@ -3,7 +3,7 @@
 > **Spec:** docs/plans/2026-12-09-miranda-auth-extraction-plan.md (§3 call sites, §4.1–§4.4 contract and client behaviour, §5 Phases 3, 4 and 5, §5.2 relay shapes). This plan covers Phase 3 (remote client), Phase 4 (cutover) and Phase 5 (removing the local implementation).
 > **Builds on:** Plan B, docs/plans/2026-12-11-miranda-auth-interfaces-plan.md (merged at `9d8fa5d`; Miranda `master` is now `f831f67`, which adds only a dependency and toolchain bump so that `make check`, govulncheck included, passes); Plan A, docs/plans/2026-12-10-miranda-auth-service-plan.md (miranda-auth `master` at `abc9bb7`, deployed).
 > **PRD:** docs/prd/index.md
-> **For agents:** Use team-dev (parallel) or sdd (sequential) to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Follow the `tdd` skill: red, green, refactor. Test-only tasks (9, 15) pass on first run; each has a mutation or a with/without-binary step that proves it can fail.
+> **For agents:** Use team-dev (parallel) or sdd (sequential) to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Follow the `tdd` skill: red, green, refactor. Task 15 (tests only) and Task 9's relay rows pass on first run (Task 9's login-cap test fails first); each has a mutation or a with/without-binary step that proves it can fail.
 >
 > **GATE — read before executing.** The plan has two parts. **Part 1** (Tasks 1–12) adds the remote client, ships it with `auth.mode: local` (no behaviour change), and ends with the cutover runbook (Task 12, done by the owner on the host). **Part 2** (Tasks 13a–18) deletes the local implementation. **Executing agents stop after Task 11** (Task 12 is the owner's). Part 2 starts only after the owner has tested remote mode on the server and **explicitly confirmed** it in writing; there is no soak period (owner decision, 2026-12-11). After Part 2, flipping `auth.mode` back to `local` is impossible: rollback means redeploying the release tagged in Task 13a.
 
@@ -12,8 +12,8 @@
 **Architecture:**
 - **`internal/authclient`** (new): one `*Client` implements `auth.Authenticator`, `SessionValidator`, `PasskeyService` and `KeyProvider` over miranda-auth's HTTP API (§4.2), so there is exactly one HTTP client and one introspection cache, and `Logout` evicts the token from it (B-19), before and after its call; a generation counter keeps a racing introspection from caching it again, and an `INVALID_SESSION` answer to any token-bearing call evicts the token too. TLS trusts only `auth.ca_cert` (miranda-auth's self-signed `cert.pem`), optionally pinned by `auth.cert_sha256`. Every error code maps to its `internal/auth` sentinel.
 - **`internal/authclient/authtest`** (new): an in-memory, TLS fake of the HTTP contract that decodes the top-level request body strictly, as miranda-auth does, for unit and relay tests; plus `StartBinary`, which runs the **real** miranda-auth built from the sibling repo for integration and (after Part 2) characterization tests.
-- **`internal/webui`, `internal/httpapi`**: Plan B's outage answers get their log lines (never the token); the login page renders the "auth service unavailable" banner during an outage; the codes with no local counterpart (`RATE_LIMITED`, `LAST_KEY_SLOT`, `ORIGIN_NOT_ALLOWED`, `UNKNOWN_CREDENTIAL`, …) get their statuses and texts.
-- **`cmd/miranda`**: `auth.mode: local|remote` (default `local`) picks the implementation; start-up lists miranda-auth's users and warns about Miranda users it lacks, and (remote mode) about a storage path for the backup that names no file.
+- **`internal/webui`, `internal/httpapi`**: Plan B's outage answers get their log lines (never the token); the login page renders the "auth service unavailable" banner during an outage; the codes with no local counterpart (`RATE_LIMITED`, `LAST_KEY_SLOT`, `ORIGIN_NOT_ALLOWED`, `UNKNOWN_CREDENTIAL`, …) get their statuses and texts; an oversized login form is refused in Miranda before it reaches miranda-auth.
+- **`cmd/miranda`**: `auth.mode: local|remote` (default `local`) picks the implementation; start-up lists miranda-auth's users and warns about Miranda users it lacks, and (remote mode) about a storage path for the backup that names no file or one Miranda cannot read.
 - **Part 2**: the AES-GCM helpers move into `internal/oauth2`; the characterization suites move onto the remote implementation; `internal/{authlocal,session,keyring,webauthn}` and `cmd/hashpw` are deleted; `auth.mode` accepts only `remote`.
 
 **Tech Stack:** Go 1.26 (module `go 1.26.0`, `toolchain go1.27.5`, as on `master` `f831f67`), verified with Go 1.27.5 and golangci-lint v2.16.0. Standard library only for the client (`net/http`, `crypto/tls`, `crypto/x509`); tests use the existing `testify`, `virtualwebauthn`, `coder/websocket` and `golang.org/x/crypto/bcrypt`. **No `go.mod`/`go.sum` change in Part 1.** Part 2's Task 17 runs `go mod tidy`: only the `github.com/go-webauthn/webauthn` lines and the indirect modules only it needed leave `go.mod`/`go.sum`; nothing is added or bumped.
@@ -29,7 +29,7 @@
 
 **Host facts:** none are recorded here. The runbook uses placeholders only: `<MIRANDA_HOST>` (Miranda's public host name, its WebAuthn `rp_id`), `<SSH_LOGIN>` (the SSH login for that host), `<AUTH_HOST>` (the loopback address miranda-auth listens on, `127.0.0.1` by default), `<MIRANDA_DIR>` and `<MIRANDA_AUTH_DIR>` (the two services' directories on the host, `~/miranda` and `~/miranda-auth` by the deploy scripts' defaults), `<BACKUP_DIR>` (Miranda's `backup.dir`), `<SAFE_COPY_DIR>` (the owner's encrypted storage off the server), `<USERNAME>`.
 
-**Verified:** every task (1–11, 14–18) was executed in a scratch clone of Miranda (2026-12-11) with miranda-auth at `abc9bb7` built from a sibling scratch clone; the red step of every TDD task was checked against its parent commit, and Task 11's local smoke run was done as written. After the owner's answers and the plan review (2026-12-11) the task commits were rebased onto `master` `f831f67` and the review's code changes were made in them (T2 doc, T3, T4, T7, T8, T10, T17's conflict with T8, T18 README). Then every task's commit was replayed in numeric order: gofmt and goimports clean, `golangci-lint` v2.16 `0 issues.`, `go test ./... -race -count=1` all `ok` with `MIRANDA_AUTH_BIN` set (so the real-service tests ran), `go mod tidy -diff` empty, `make vulncheck` exit 0 (`Your code is affected by 0 vulnerabilities.`); the 21 web UI characterization and 7 `TestMirandaAuth_*` tests `PASS` against the real binary; three real-binary packages run in parallel three times over pass; `make test-integration MIRANDA_AUTH_SRC=/nonexistent` fails with the message given in Task 10; and the full `make check` (fmt, lint, govulncheck, test-integration) **exits 0** at the final commit. The mutation steps of T3, T4, T7, T9 and T10 were run and fail as stated. The code blocks are copied from those commits. The repositories themselves were not touched.
+**Verified:** **Part 1 was executed** (2026-12-12) on Miranda's branch `auth-remote-client`: 19 commits on `master` `f831f67`, tip `b468ab2`, each task implemented and then given a spec review and a code-quality review, the branch then a final review (verdict **READY**). Tasks 1–11 below show that branch: each task's code is the task's commit **plus its review follow-ups** (named in the task and in the Review log), and where the executed review found the plan's prediction wrong (a mutation result, a test count, a missing mutation step) the text says what really happens. The scratch replay (a clone, branch `planc`) has one commit per task: T1–T11 rebuilt from the executed commits with the follow-ups folded in (the trees after T1–T3 equal the executed commits `0d55236`, `2abdf83`, `a417f18`; T4–T8 differ from `65a8da9` … `6cecd14` only by `df27f4d`'s three-line change to `passkeys_test.go`, folded into T4 where that test lives; T9 and T10 take their halves of `b468ab2`; T11's tree equals `b468ab2`), then Part 2 (T14–T18), first developed on an earlier replay, re-applied on top (one conflict, in T17; one stale comment fixed). Every commit, in numeric order: gofmt and goimports clean, `golangci-lint` v2.16.0 `0 issues.`, `go test ./... -race -count=1` with `MIRANDA_AUTH_BIN` set (miranda-auth `abc9bb7`, so the real-service tests ran) all `ok` (except `internal/oauth2`'s `TestService_StartRefresher_RefreshesDueTokens`, a pre-existing 1 s timing flake that failed twice under the full parallel load, at T1 and at T16, and passes re-run, there and on `master` `f831f67`; see Flake check), `go mod tidy -diff` empty; Part 1 and T14–T16 leave `go.mod`/`go.sum` untouched and T17 only removes lines from them. The 21 web UI characterization and 9 `TestMirandaAuth_*` tests `PASS` against the real binary; `make test-integration MIRANDA_AUTH_SRC=/nonexistent` fails with the message given in Task 10 (exit status 2); the full `make check` (fmt, lint, govulncheck, test-integration) with `MIRANDA_AUTH_SRC` pointing at the sibling miranda-auth repository **exits 0** at the final commit, printing `test-integration: miranda-auth from <path> at abc9bb7`, `0 issues.` and `Your code is affected by 0 vulnerabilities.`, and leaves `git status` clean. The mutation steps of T3, T4, T7, T9 and T10 were run on the replay and fail as stated (the expected lines are the observed ones). Task 7's `auth-fetch.js` check script was run against the new and the previous file. The code blocks are copied from the replay's commits. The repositories themselves were not touched (the replay fetched the executed branch read-only).
 
 **Commit trailer:** every commit message ends with:
 ```
@@ -48,12 +48,12 @@ The extraction plan has no `[ ]` checklist; this is the implicit contract for Ph
 - **C-4** [LOGIC] Caching (§4.4): positive introspections for `min(60 s, expires_at)`, keyed by the token's SHA-256 and stored without the token; a login primes it; failures and inactive answers are never cached; an answer is stored only if no evict happened while it was in flight (generation counter); `INVALID_SESSION` from any token-bearing call evicts the token; `Info` is cached 60 s; there is no key cache (`GET /v1/keys` on every tool call).
 - **C-5** [API] The relays send exactly the §4.2 fields for every §5.2 row (browser sibling fields stripped, `credential_id` base64url, `public_key_options` unwrapped, the list a bare array, `null` for none), verified by exact-body assertions against a fake that decodes the top-level body strictly (the credential inside is a raw JSON value there, as in miranda-auth).
 - **C-6** [LOGIC] Config `auth: {mode, url, token_env, ca_cert, cert_sha256}`; `mode` defaults to `local`; remote mode validates its fields at load and fails start-up on an empty token or an unreadable certificate; `New` makes no network call.
-- **C-7** [LOGIC] Start-up `Users()` check: a `Warn` for every `users.yaml` user miranda-auth lacks; a failed call is one `Warn`; never fatal. In remote mode a `Warn` lists users whose ignored `password_hash` is still set, and a `Warn` names `storage.keyring_sqlite_path`/`storage.webauthn_sqlite_path` when it is set but names no file (the backup would skip it silently).
-- **C-8** [UI] A password login shows "wrong password" only for `INVALID_CREDENTIALS`; any other failure is "auth service unavailable". Statuses and texts for codes with no local counterpart: `RATE_LIMITED` → login page "too many attempts, try again in N min" (ru/be/en); `LAST_KEY_SLOT` → `409` and a profile-screen message; `ORIGIN_NOT_ALLOWED` → `403`; `UNKNOWN_CREDENTIAL` → `404`; `BAD_CREDENTIAL` at login → `400`; `WEBAUTHN_DISABLED` → `404 WEBAUTHN_DISABLED` on every passkey route.
+- **C-7** [LOGIC] Start-up `Users()` check: a `Warn` for every `users.yaml` user miranda-auth lacks; a failed call is one `Warn`; never fatal. In remote mode a `Warn` lists users whose ignored `password_hash` is still set, and a `Warn` names `storage.keyring_sqlite_path`/`storage.webauthn_sqlite_path` when it is set but names no file or one Miranda cannot stat (the backup would skip it silently).
+- **C-8** [UI] A password login shows "wrong password" only for `INVALID_CREDENTIALS`; any other failure is "auth service unavailable". Statuses and texts for codes with no local counterpart: `RATE_LIMITED` → login page "too many attempts, try again in N min" (ru/be/en); `LAST_KEY_SLOT` → `409` and a profile-screen message; `ORIGIN_NOT_ALLOWED` → `403`; `UNKNOWN_CREDENTIAL` → `404`; `BAD_CREDENTIAL` at login → `400`; `WEBAUTHN_DISABLED` → `404 WEBAUTHN_DISABLED` on every passkey route; a passkey `403` never logs the profile screen out (`auth-fetch.js`), which names the origin refusal (`profile_passkey_origin_not_allowed`). A login form over 16 KB, a username over 256 bytes or a password over 4096 bytes is the wrong-password answer (`?error=1`) decided in Miranda, without a request.
 - **C-9** [LOGIC] Logging: the 502 branches of webui `sessionCheckFailed` and httpapi `writeAuthError` log `Warn("auth: session check failed", "error", err)`; passwords, session tokens, the client token and keys never appear in a log line or an error (tests grep for them).
 - **C-10** [UI] The login page during an outage (a session check that failed with anything but `ErrInvalidSession`, or a failed `Info`) renders the form with status 502, the "auth service unavailable" banner, no passkey button, and keeps the cookie.
-- **C-11** [TEST] Integration tests run Miranda against the real miranda-auth binary (password login, PRF login, `KEY_LOCKED`, rate limit, origin refusal, WebSocket auth, outage with an explicit tool failure); stubbed outages are covered without the binary. `make check` runs them (`test-integration`) and fails, never skips, when the sibling repository is missing.
-- **C-12** [OPS] A cutover runbook with placeholders only: fresh, checked re-copy of `keyring.db`/`webauthn.db`, the config switch (Miranda's and miranda-auth's, including `allowed_origins` and `per_client_global_max: 10`), an off-server copy of miranda-auth's config and `.env`, what the restarts do to unlocked keys, smoke checks (every origin, the backup archive), an abort path, an exact rollback, the point of no return and what is kept until sign-off.
+- **C-11** [TEST] Integration tests run Miranda against the real miranda-auth binary (password login, PRF login, `KEY_LOCKED`, key lookup escaping, rate limit, origin refusal, the certificate pin, WebSocket auth, outage with an explicit tool failure, no secret in either service's log); stubbed outages are covered without the binary. `make check` runs them (`test-integration`) and fails, never skips, when the sibling repository is missing.
+- **C-12** [OPS] A cutover runbook with placeholders only: fresh, checked re-copy of `keyring.db`/`webauthn.db`, the config switch (Miranda's and miranda-auth's, including `allowed_origins` and `per_client_global_max: 10`), an off-server copy of miranda-auth's config and `.env`, what the restarts do to unlocked keys, start-up log checks scoped to the current run with a failure → log line table, smoke checks (every origin, with where an origin refusal shows; the backup archive compared with miranda-auth's live files), an abort path, an exact rollback, the point of no return and what is kept until sign-off.
 - **C-13** [GATE] Part 2 runs only after the owner's explicit confirmation; the last local-capable commit is tagged first (Task 13a); after Part 2 the rollback is redeploying that tag plus the config backup.
 - **C-14** [LOGIC] Part 2 deletes exactly what is dead (`internal/authlocal`, `internal/session`, `internal/keyring`, `internal/webauthn`, `cmd/hashpw`, the local wiring, `password_hash`, the `webauthn:` config) after moving the one live use (`keyring.Wrap/Unwrap` in `internal/oauth2`); what stays is listed with its reason. The removed keys also leave the shipped `config.yaml.dist` and the docs, and the owner deletes them from the production config (Task 13b, backup first; Task 18 Step 5 checks it before deploying); the config loads with or without them (tests in Task 17).
 - **C-15** [TEST] Plan B's characterization suites keep passing against the remote implementation (the web UI suites against the real miranda-auth, httpapi and agent_loop against the fake); every changed assertion and every removed test is listed with its reason.
@@ -77,6 +77,7 @@ Plan B's edge table compared today's local semantics with miranda-auth's. Once `
 | E6 | Every failed passkey login is `401`. | `401` for an unknown/reused ceremony or a bad assertion; `400` for a body that is no assertion; `403` for a foreign origin. | `TestChar_PasskeyLogin_Failures` (T15), `TestMirandaAuth_PasskeyLoginFromAnotherOriginIs403` (T10) |
 | E7 | Unknown credential in probe-begin → `500`. | `404`. | `TestChar_PasskeyProbe` (T15) |
 | E9 | — | A login for a user miranda-auth knows and Miranda doesn't is logged out again and refused (Plan B, `dropOrphanSession`). | `TestLogin_SessionForUserMissingFromRegistryIsDropped` (Plan B) |
+| L1 | Any length reaches the local password check. | A login form over 16 KB, a username over 256 bytes or a password over 4096 bytes is answered `?error=1` (wrong password) by Miranda without a request, so it is neither an "unavailable" (`400 BAD_REQUEST` over miranda-auth's 64 KB limit) nor a failure counted by the rate limits. | `TestRelay_PasswordLogin_OversizedNeverReachesTheService` (T9) |
 
 Unchanged: the cookie (`miranda_session`, `HttpOnly`, `SameSite=Lax`, `Secure` per `web_ui.cookie_secure`, `Max-Age` from `expires_at`: production `session_ttl: 720h` equals today's 30 days), the redirects, the JSON shapes, the texts of every existing message.
 
@@ -92,11 +93,11 @@ Unchanged: the cookie (`miranda_session`, `HttpOnly`, `SameSite=Lax`, `Secure` p
 | `internal/authclient/passkeys.go`, `keys.go`, `passkeys_test.go`, `keys_test.go` | Create | 4 | Passkey management, key lookup |
 | `internal/webui/auth.go`, `auth_seam_test.go`, `auth_outage_test.go` | Modify/Create | 5 | Session-check log; login page during an outage |
 | `internal/httpapi/server.go`, `upload.go`, `auth_seam_test.go` | Modify | 6 | `writeAuthError` log |
-| `internal/webui/{auth,webauthn,view}.go`, `templates/login.html`, `i18n/locales/*.json`, `static/js/webauthn.js`, `static/js/screens/profile.js`, `auth_codes_test.go` | Modify/Create | 7 | Error-code statuses and texts |
-| `cmd/miranda/auth_wiring.go`, `auth_wiring_test.go`, `main.go` | Create/Modify | 8, 17 | `auth.mode` wiring, users check, missing backup-source warning |
-| `internal/webui/relay_test.go` | Create | 9 | §5.2 relay rows end to end |
+| `internal/webui/{auth,webauthn,view}.go`, `templates/login.html`, `i18n/locales/*.json`, `static/js/webauthn.js`, `static/js/screens/profile.js`, `static/js/auth-fetch.js`, `auth_codes_test.go` | Modify/Create | 7 | Error-code statuses and texts; a passkey `403` stays on the profile screen |
+| `cmd/miranda/auth_wiring.go`, `auth_wiring_test.go`, `main.go` | Create/Modify | 8, 17 | `auth.mode` wiring, users check, missing or unreadable backup-source warning |
+| `internal/webui/relay_test.go`, `internal/webui/auth.go` | Create/Modify | 9 | §5.2 relay rows end to end; login length caps |
 | `internal/authclient/authtest/binary.go`, `binary_test.go`, `test/integration/miranda_auth_test.go`, `Makefile` | Create/Modify | 10; 15 (`binary.go`: `SessionTTL`) | Real-binary helper (retries a taken port), integration tests, `make test-integration` (prints the miranda-auth commit); `make check` runs it |
-| `README.md` | Modify | 11, 18 | T11: auth mode remote, what `make check` now runs; T18: local-auth docs dropped, "Restoring from a backup" rewritten for miranda-auth's databases and config |
+| `README.md` | Modify | 11, 18 | T11: auth mode remote, what `make check` now runs; T18: local-auth docs dropped, "Restoring from a backup" rewritten for miranda-auth's databases and config, the 60 s cached session during an outage and both login rate limits |
 | `internal/auth/auth.go`, `internal/authlocal/authlocal.go`, `internal/webui/auth.go` (comments) | Modify | 11; 17 (`internal/auth`, other comments) | Doc comments |
 | — (host) | — | 12 | Cutover runbook |
 | — (git tag, host binary copy, rollback notes) | — | 13a | Rollback anchor |
@@ -113,7 +114,7 @@ Unchanged: the cookie (`miranda_session`, `HttpOnly`, `SameSite=Lax`, `Secure` p
 - T3 needs T2; T4 needs T3.
 - T7 needs T5 (same files).
 - T8 needs T1 and T4.
-- T9 needs T4 and T7. T10 needs T8 and T9. T11 needs T1–T10.
+- T9 needs T4 and T7 (it also changes `internal/webui/auth.go`, after T7). T10 needs T8 and T9. T11 needs T1–T10.
 - T12 (owner, on the host) needs T1–T11 merged to `master`; its Step 2 deploys them.
 - **Gate: owner's explicit confirmation after T12.**
 - T13a (tag, host binary copy, rollback notes) needs the gate. T13b (the owner, on the host: delete `password_hash` and `webauthn:` from the production config, with the Part 1 binary) needs T13a and blocks T18 Step 5 (the Part 2 deploy).
@@ -370,7 +371,7 @@ git commit -m "Add the auth config section (mode local|remote)" -m "Co-Authored-
 
 **Dependencies:** none (parallel with Task 1)
 
-The client's tests, the relay tests (Task 9) and, after Phase 5, every web UI and httpapi test need a miranda-auth that runs in-process. `authtest` serves the §4.2 contract over `httptest.NewTLSServer`. It is not a second miranda-auth: passwords are compared in plain text, keys are fixed per user, passkey ceremonies are canned. It does reproduce what a relay can get wrong: the bearer check, **strict decoding of the top-level body** (`DisallowUnknownFields`, as miranda-auth's `decodeJSON`: an unknown top-level field is `400 BAD_REQUEST`; the `credential` inside is a `json.RawMessage` there as in miranda-auth, which ignores unknown fields in it, so a browser field left in the credential is caught by the tests' exact-body `JSONEq` assertions on `Requests`, not by the fake), the response shapes and codes, and production's key lifecycle (`keys.lock_on_expiry: false`: a password login unlocks, logout of the last key-bearing session locks). `Requests` records bodies, `Respond` replaces any answer, `SetDown` closes every connection unanswered. It imports nothing from Miranda, so `internal/authclient`'s own (in-package) tests can use it without an import cycle. Its package doc lists where it differs from the real service on purpose (passkey login always key-bearing, `Create` never, `login/begin` refuses any body, the body decoded before the passkeys-enabled check, no origin or credential checks); the web UI characterization tests and `test/integration` run those flows against the real binary.
+The client's tests, the relay tests (Task 9) and, after Phase 5, every web UI and httpapi test need a miranda-auth that runs in-process. `authtest` serves the §4.2 contract over `httptest.NewTLSServer`. It is not a second miranda-auth: passwords are compared in plain text, keys are fixed per user, passkey ceremonies are canned. It does reproduce what a relay can get wrong: the bearer check, **strict decoding of the top-level body** (`DisallowUnknownFields`, as miranda-auth's `decodeJSON`: an unknown top-level field is `400 BAD_REQUEST`; the `credential` inside is a `json.RawMessage` there as in miranda-auth, which ignores unknown fields in it, so a browser field left in the credential is caught by the tests' exact-body `JSONEq` assertions on `Requests`, not by the fake), the response shapes and codes, and production's key lifecycle (`keys.lock_on_expiry: false`: a password login unlocks, logout of the last key-bearing session locks). `Requests` records bodies, `Respond` replaces any answer, `SetDown` closes every connection unanswered. It imports nothing from Miranda, so `internal/authclient`'s own (in-package) tests can use it without an import cycle. Its package doc lists where it differs from the real service on purpose (passkey login always key-bearing, `Create` never, `login/begin` refuses any body, the body decoded before the passkeys-enabled check, no origin or credential checks, logout of a long-expired key-bearing session always locks, no login rate limiter and no `key_release` check, `GET /v1/keys/a/b` a prefix match where the real service answers `404`, `credential_id` not validated as base64url); the web UI characterization tests and `test/integration` run those flows against the real binary. Like miranda-auth's `decodeJSON`, nothing but whitespace may follow the body (`{"username":"alex"}}` is `400`), and the bearer check refuses a missing header and a lower-case `bearer` scheme. (Those three points came from the Task 2 review: follow-up commit `2abdf83` in the executed branch, folded in here.)
 
 - [ ] **Step 1: Write the failing test**
 
@@ -422,6 +423,20 @@ func TestServer_ChecksTheClientToken(t *testing.T) {
 	status, body := c.call(http.MethodGet, "/v1/info", "", "wrong")
 	require.Equal(t, http.StatusUnauthorized, status)
 	require.Contains(t, body, `"UNAUTHORIZED_CLIENT"`)
+
+	for _, header := range []string{"", "bearer " + c.s.Token} {
+		req, err := http.NewRequest(http.MethodGet, c.s.URL+"/v1/info", nil)
+		require.NoError(t, err)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		resp, err := c.http.Do(req)
+		require.NoError(t, err)
+		out, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "header %q", header)
+		require.Contains(t, string(out), `"UNAUTHORIZED_CLIENT"`)
+	}
 }
 
 func TestServer_DecodesStrictly(t *testing.T) {
@@ -430,6 +445,10 @@ func TestServer_DecodesStrictly(t *testing.T) {
 	status, body := c.call(http.MethodPost, "/v1/login/password", `{"username":"alex","password":"pw","ceremonyId":"x"}`, c.s.Token)
 	require.Equal(t, http.StatusBadRequest, status)
 	require.Contains(t, body, `"BAD_REQUEST"`)
+	for _, trailing := range []string{`{"username":"alex"}}`, `{"username":"alex"}]`} {
+		status, _ = c.call(http.MethodPost, "/v1/login/password", trailing, c.s.Token)
+		require.Equal(t, http.StatusBadRequest, status, trailing)
+	}
 	status, _ = c.call(http.MethodPost, "/v1/webauthn/login/begin", `{}`, c.s.Token)
 	require.Equal(t, http.StatusBadRequest, status, "login/begin takes no body")
 }
@@ -518,7 +537,15 @@ Expected: the build fails: `undefined: Server`, `undefined: New`, `undefined: Re
 // (login/finish, after SetPasskeyUser) is always key-bearing, as a PRF
 // login; Create is never key-bearing; login/begin refuses any body; the
 // body is decoded before the passkeys-enabled check; nothing checks an
-// origin, a challenge or a credential. The web UI characterization tests
+// origin, a challenge or a credential. Also: logout of a long-expired
+// key-bearing session always locks the key (the fake has no reaper; the real
+// service locks nothing once the reaper or a later login removed the
+// session; pinned against the real binary in Task 15); there is no login
+// rate limiter and no key_release check (429/403 only through Respond); a
+// body of null is accepted by both; GET /v1/keys/a/b is a prefix match here
+// (409 KEY_LOCKED) but 404 NOT_FOUND in the real service; credential_id is
+// not validated as base64url (the real service answers 400 BAD_REQUEST; the
+// relays' exact-body assertions and the real-binary tests cover it). The web UI characterization tests
 // and test/integration run the same flows against the real binary
 // (StartBinary), which covers those paths.
 //
@@ -824,7 +851,8 @@ func decodeStrict(body []byte, dst any) bool {
 	if err := dec.Decode(dst); err != nil {
 		return false
 	}
-	return !dec.More()
+	// As miranda-auth's decodeJSON: nothing but whitespace may follow.
+	return errors.Is(dec.Decode(&struct{}{}), io.EOF)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1070,11 +1098,16 @@ git commit -m "Add authtest, an in-memory fake of miranda-auth's HTTP API" -m "C
 
 One `*Client` implements the interfaces (this task: `Authenticator` and `SessionValidator`; Task 4 adds the other two), so B-19 holds by construction: there is exactly one HTTP client and one introspection cache, and `Logout` evicts the token from it **before** calling `POST /v1/logout` (a failed logout then re-checks on the next request instead of serving the stale entry).
 
-- **TLS:** only the PEM in `auth.ca_cert` is trusted (`RootCAs`, never the system roots); `cert_sha256`, when set, also pins the leaf's SHA-256 in `VerifyConnection`. `Proxy` is off (a loopback service).
+- **TLS:** only the PEM in `auth.ca_cert` is trusted (`RootCAs`, never the system roots); `cert_sha256`, when set, also pins the leaf's SHA-256 in `VerifyConnection`. `Proxy` is off (a loopback service). `New` re-checks its own inputs (an `https` URL with a host, a non-empty token, a PEM certificate, a well-formed `cert_sha256`), since a hand-built config skips `config.Load`'s validation.
+- **No redirects (review finding):** `CheckRedirect` returns `http.ErrUseLastResponse`: miranda-auth never redirects, and following one would carry the bearer token elsewhere; a `3xx` is a non-contract answer (`ErrUnavailable`). A `Timeout` of 0 **or less** means `DefaultTimeout`; an error body with an empty `message` still gives an error whose text is the sentinel's.
 - **Errors:** `auth.FromCode` maps every code. Transport failures, non-contract bodies (an HTML 502), unknown codes and the four misconfiguration codes (`UNAUTHORIZED_CLIENT`, `FORBIDDEN`, `BAD_REQUEST`, `NOT_FOUND`) are `ErrUnavailable` with the specific sentinel still in the chain; the misconfiguration codes are also logged at `Error` (method, path, status, code; never a body or a token). So a wrong client token reads as "auth service unavailable", never as "wrong password". `RATE_LIMITED` is `*auth.RateLimitedError` with `Retry-After` (seconds; missing or garbage: 1 min).
 - **Cache:** positive introspections only, keyed by SHA-256 of the token, value without the token, for `min(60 s, expires_at)`. A login primes it. `Info` is cached 60 s; failures are never cached.
 - **Races with a logout (review finding):** every `evict` starts a new cache generation. `Validate` reads the generation before calling the service and stores the answer with `putIfCurrent`, which drops it if any evict happened meanwhile, so an "active" answered before a logout but returned after it is not cached. `Logout` evicts before **and after** its call (a `defer`, so also when the call fails), which drops an "active" a `Validate` cached while the logout was in flight. An inactive answer evicts too.
 - **`INVALID_SESSION` evicts (review finding):** every call that carries a session token goes through `doSession`, which evicts the token when miranda-auth answers `INVALID_SESSION`; Task 4's passkey calls use it, so the page guard and the API agree at once (no `/login` ↔ `/` bounce for up to a minute).
+
+The race tests hold one request at a fixed point with the test helper `pause(t, c, path, before)`: it wraps the client's transport, closes `arrived` when the request is held, and lets it go on `p.unblock()` (a `sync.OnceFunc` that is also registered with `t.Cleanup`, so a failed assertion never leaves a goroutine blocked). `TestLogout_EvictsBeforeTheCall` holds the logout call and checks that a `Validate` in that window goes to the service; it is the only test the first evict has, since the `defer` evict covers the others.
+
+Executed as: `68912cd` plus the review follow-up `a417f18` (no redirects, empty messages, the timeout floor, `pause(t, …)`/`unblock`, `TestLogout_EvictsBeforeTheCall`), folded in here.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1101,12 +1134,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/archer-developer/miranda/internal/auth"
+	"github.com/archer-developer/miranda/internal/authclient/authtest"
 )
 
 const testToken = "client-token-Zq7-not-a-real-one"
@@ -1301,6 +1336,46 @@ func TestErrors_TimeoutIsUnavailable(t *testing.T) {
 	_, err = c.Info(context.Background())
 	require.ErrorIs(t, err, auth.ErrUnavailable)
 }
+
+// The client never follows a redirect: it would carry the bearer token to
+// another location, and miranda-auth never redirects.
+func TestDo_RedirectIsNotFollowed(t *testing.T) {
+	var followed atomic.Int32
+	srv, certPEM := tlsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed.Add(1)
+			_, _ = io.WriteString(w, `{"webauthn_enabled":true}`)
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	})
+	c := newTestClient(t, srv, certPEM, nil)
+
+	_, err := c.Info(context.Background())
+	require.ErrorIs(t, err, auth.ErrUnavailable, "a 302 is not a contract answer")
+	require.Zero(t, followed.Load(), "the redirect target got no request")
+}
+
+func TestErrors_EmptyMessageKeepsANonEmptyError(t *testing.T) {
+	s := authtest.New(t)
+	s.Respond(http.MethodPost, "/v1/login/password",
+		authtest.Response{Status: 401, Body: `{"error":{"code":"INVALID_CREDENTIALS","message":""}}`})
+	c, err := New(Options{URL: s.URL, Token: s.Token, CACertPEM: s.CertPEM})
+	require.NoError(t, err)
+
+	_, err = c.LoginPassword(context.Background(), "alex", "pw")
+	require.ErrorIs(t, err, auth.ErrInvalidCredentials)
+	require.NotEmpty(t, err.Error())
+}
+
+func TestNew_NonPositiveTimeoutIsTheDefault(t *testing.T) {
+	_, certPEM := tlsServer(t, answer(200, "{}"))
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		c, err := New(Options{URL: "https://127.0.0.1:8795", Token: "t", CACertPEM: certPEM, Timeout: timeout})
+		require.NoError(t, err)
+		require.Equal(t, DefaultTimeout, c.http.Timeout, timeout)
+	}
+}
 ```
 
 `internal/authclient/authenticator_test.go`:
@@ -1466,8 +1541,27 @@ func TestLogout_FailureStillEvicts(t *testing.T) {
 	require.ErrorIs(t, err, auth.ErrUnavailable, "re-checked with the service, not served from the cache")
 }
 
+// B-19, the first evict: while the logout call is in flight the cached
+// session is already gone, so a request in that window re-checks with the
+// service instead of being served from the cache.
+func TestLogout_EvictsBeforeTheCall(t *testing.T) {
+	s, c := fake(t)
+	sess, err := c.LoginPassword(context.Background(), "alex", "pw")
+	require.NoError(t, err)
+	p := pause(t, c, "/v1/logout", true)
+
+	loggedOut := make(chan error, 1)
+	go func() { loggedOut <- c.Logout(context.Background(), sess.Token) }()
+	<-p.arrived
+	_, err = c.Validate(context.Background(), sess.Token)
+	require.NoError(t, err, "still active at miranda-auth")
+	require.Equal(t, 1, s.Calls(http.MethodPost, "/v1/sessions/introspect"), "re-checked, not served from the cache the login primed")
+	p.unblock()
+	require.NoError(t, <-loggedOut)
+}
+
 // pausing wraps the client's transport and holds the first request to
-// path until release is closed: before it is sent (before) or after it
+// path until unblock is called: before it is sent (before) or after it
 // was answered, before the caller sees the answer. arrived is closed when
 // that request is held; later requests pass straight through.
 type pausing struct {
@@ -1477,6 +1571,7 @@ type pausing struct {
 	arrived chan struct{}
 	release chan struct{}
 	once    sync.Once
+	unblock func() // closes release; safe to call more than once
 }
 
 func (p *pausing) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -1498,8 +1593,14 @@ func (p *pausing) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-func pause(c *Client, path string, before bool) *pausing {
+// pause installs a pausing transport on c. The held request is released
+// at the end of the test at the latest, so a failed assertion never leaves
+// a goroutine blocked on it.
+func pause(t *testing.T, c *Client, path string, before bool) *pausing {
+	t.Helper()
 	p := &pausing{base: c.http.Transport, path: path, before: before, arrived: make(chan struct{}), release: make(chan struct{})}
+	p.unblock = sync.OnceFunc(func() { close(p.release) })
+	t.Cleanup(p.unblock)
 	c.http.Transport = p
 	return p
 }
@@ -1511,7 +1612,7 @@ func TestLogout_RacingIntrospectionIsNotCached(t *testing.T) {
 		s, c := fake(t)
 		token, err := s.Create("alex")
 		require.NoError(t, err)
-		p := pause(c, "/v1/sessions/introspect", false)
+		p := pause(t, c, "/v1/sessions/introspect", false)
 
 		validated := make(chan error, 1)
 		go func() {
@@ -1520,7 +1621,7 @@ func TestLogout_RacingIntrospectionIsNotCached(t *testing.T) {
 		}()
 		<-p.arrived // miranda-auth has answered "active"
 		require.NoError(t, c.Logout(context.Background(), token))
-		close(p.release)
+		p.unblock()
 		require.NoError(t, <-validated, "that Validate began before the logout")
 
 		_, err = c.Validate(context.Background(), token)
@@ -1531,14 +1632,14 @@ func TestLogout_RacingIntrospectionIsNotCached(t *testing.T) {
 		s, c := fake(t)
 		token, err := s.Create("alex")
 		require.NoError(t, err)
-		p := pause(c, "/v1/logout", true)
+		p := pause(t, c, "/v1/logout", true)
 
 		loggedOut := make(chan error, 1)
 		go func() { loggedOut <- c.Logout(context.Background(), token) }()
 		<-p.arrived // Logout has evicted; miranda-auth hasn't seen the logout yet
 		_, err = c.Validate(context.Background(), token)
 		require.NoError(t, err, "still active at miranda-auth")
-		close(p.release)
+		p.unblock()
 		require.NoError(t, <-loggedOut)
 
 		_, err = c.Validate(context.Background(), token)
@@ -1682,7 +1783,7 @@ type Options struct {
 	// CertSHA256 optionally pins the server certificate's SHA-256 (hex of
 	// the DER bytes; colons and case ignored), in addition to CACertPEM.
 	CertSHA256 string
-	// Timeout bounds each call; 0 means DefaultTimeout.
+	// Timeout bounds each call; 0 or less means DefaultTimeout.
 	Timeout time.Duration
 	// Logger receives misconfiguration errors; nil discards them.
 	Logger *slog.Logger
@@ -1723,7 +1824,7 @@ func New(o Options) (*Client, error) {
 	transport.Proxy = nil // a loopback service; never through HTTPS_PROXY
 
 	timeout := o.Timeout
-	if timeout == 0 {
+	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
 	logger := o.Logger
@@ -1731,9 +1832,15 @@ func New(o Options) (*Client, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Client{
-		baseURL:  strings.TrimRight(base.String(), "/"),
-		token:    o.Token,
-		http:     &http.Client{Transport: transport, Timeout: timeout},
+		baseURL: strings.TrimRight(base.String(), "/"),
+		token:   o.Token,
+		http: &http.Client{
+			Transport: transport,
+			Timeout:   timeout,
+			// miranda-auth never redirects; following one would carry the
+			// bearer token elsewhere. A 3xx is a non-contract answer.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		logger:   logger,
 		now:      time.Now,
 		sessions: newSessionCache(SessionCacheTTL),
@@ -1846,6 +1953,9 @@ func (c *Client) responseError(method, path string, resp *http.Response, data []
 		c.logger.Error("authclient: miranda-auth refused Miranda's request; check auth.token_env, the miranda client's key_release and both versions",
 			"method", method, "path", path, "status", resp.StatusCode, "code", code)
 		return auth.Wrap(auth.ErrUnavailable, fmt.Errorf("authclient: %s %s: %w: %s", method, path, kind, eb.Error.Message))
+	}
+	if eb.Error.Message == "" {
+		return auth.Wrap(kind, nil) // Error() is the sentinel's text
 	}
 	return auth.Wrap(kind, errors.New(eb.Error.Message))
 }
@@ -2228,11 +2338,13 @@ Expected: `ok` for both packages. (`http: TLS handshake error ... bad certificat
 
 Each one alone, restoring the line afterwards (`git checkout internal/authclient/`):
 1. Comment out the first `c.sessions.evict(token)` in `Logout`. Run: `go test ./internal/authclient/ -run 'Logout'`
-   Expected: `TestLogout_EvictsTheCachedSession` and `TestLogout_FailureStillEvicts` fail.
+   Expected: only `--- FAIL: TestLogout_EvictsBeforeTheCall` (`re-checked, not served from the cache the login primed`). `TestLogout_EvictsTheCachedSession` and `TestLogout_FailureStillEvicts` still pass: the `defer` evict runs after the call either way.
 2. In `cache.go` `putIfCurrent`, delete the `if c.generation != generation { return }` check. Run: `go test ./internal/authclient/ -run Racing`
    Expected: `TestLogout_RacingIntrospectionIsNotCached/answered_active_before_the_logout,_returned_after_it` fails (`Expected error with "auth: invalid session" in chain but got nil`).
 3. Delete `defer c.sessions.evict(token)` in `Logout`. Run: `go test ./internal/authclient/ -run Racing`
    Expected: `TestLogout_RacingIntrospectionIsNotCached/run_while_the_logout_call_is_in_flight` fails.
+4. In `client.go` delete the `CheckRedirect: …` line. Run: `go test ./internal/authclient/ -run Redirect`
+   Expected: `--- FAIL: TestDo_RedirectIsNotFollowed` (`a 302 is not a contract answer`: the redirect was followed and answered).
 
 - [ ] **Step 6: Gate**
 
@@ -2255,7 +2367,9 @@ git commit -m "Add authclient: miranda-auth over pinned HTTPS, login and session
 
 **Dependencies:** Task 3
 
-The relay translations of §5.2 at the client level: the browser's sibling fields (`nickname`, `credentialId`) are removed from the credential (miranda-auth would answer `400 BAD_REQUEST` to them); `nickname` travels as its own field; credential ids become base64url `credential_id`; `public_key_options` is unwrapped; `{credentials:[…]}` becomes a slice (none is `nil`, which the web UI writes as `null`, exactly as before). `Get` calls `GET /v1/keys/{url.PathEscape(username)}` on every call (no key cache, §4.4) and refuses anything but 32 hex-decoded bytes (`ErrUnavailable`: a malformed key is never injected).
+The relay translations of §5.2 at the client level: the browser's sibling fields (`nickname`, `credentialId`) are removed from the credential (miranda-auth would answer `400 BAD_REQUEST` to them); `nickname` travels as its own field; credential ids become base64url `credential_id`; `public_key_options` is unwrapped; `{credentials:[…]}` becomes a slice (none is `nil`, which the web UI writes as `null`, exactly as before). `Get` calls `GET /v1/keys/{url.PathEscape(username)}` on every call (no key cache, §4.4) and refuses anything but 32 hex-decoded bytes (`ErrUnavailable`: a malformed key is never injected). An empty username is `ErrKeyLocked` without a request, as it was locally (`GET /v1/keys/` would be a `404`, which reads as a misconfiguration and fails the tool call).
+
+Two test details came from the Task 4 and Task 9 reviews (follow-ups `65a8da9` and `df27f4d` in the executed branch, folded in here): authtest records the **decoded** path, so `TestGet_EscapesTheUsername` checks the escaped path on the wire through a recording transport (`recording`/`record`) with a username holding `/`, a space and `?` (unescaped, the `?` would start a query string); and the credential id in the probe test is the bytes `fb ff`, which are `-_8` in base64url and `+/8=` in standard base64 (the earlier `01 02 03` is `AQID` in both, so a `StdEncoding` mistake went unnoticed).
 
 Every passkey call carries the session token and goes through Task 3's `doSession`: an `INVALID_SESSION` answer evicts the token from the introspection cache (a session miranda-auth ended, still cached by `Validate`, stops validating at once). `Get` is by username and carries no token, so it evicts nothing.
 
@@ -2319,12 +2433,12 @@ func TestProbe_RelayShapes(t *testing.T) {
 	s, c := fake(t)
 	token := login(t, c)
 
-	options, err := c.BeginProbe(context.Background(), token, []byte{1, 2, 3})
+	options, err := c.BeginProbe(context.Background(), token, []byte{0xfb, 0xff})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"publicKey":{"challenge":"cHJvYmU"}}`, string(options))
-	require.JSONEq(t, `{"session_token":"`+token+`","credential_id":"AQID"}`, string(s.Requests(http.MethodPost, "/v1/webauthn/register/probe-begin")[0]))
+	require.JSONEq(t, `{"session_token":"`+token+`","credential_id":"-_8"}`, string(s.Requests(http.MethodPost, "/v1/webauthn/register/probe-begin")[0]))
 
-	require.NoError(t, c.FinishProbe(context.Background(), token, json.RawMessage(`{"id":"cred","credentialId":"AQID"}`)))
+	require.NoError(t, c.FinishProbe(context.Background(), token, json.RawMessage(`{"id":"cred","credentialId":"-_8"}`)))
 	require.JSONEq(t, `{"session_token":"`+token+`","credential":{"id":"cred"}}`, string(s.Requests(http.MethodPost, "/v1/webauthn/register/probe-finish")[0]))
 }
 
@@ -2406,6 +2520,8 @@ package authclient
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -2428,11 +2544,51 @@ func TestGet_ReturnsTheUnlockedKeyOnEveryCall(t *testing.T) {
 	require.Equal(t, 3, s.Calls(http.MethodGet, "/v1/keys/alex"), "no client-side key cache")
 }
 
+// recording wraps the client's transport and keeps every request's URL as
+// it went on the wire.
+type recording struct {
+	base http.RoundTripper
+	mu   sync.Mutex
+	urls []*url.URL
+}
+
+func (r *recording) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	r.urls = append(r.urls, req.URL)
+	r.mu.Unlock()
+	return r.base.RoundTrip(req)
+}
+
+func record(c *Client) *recording {
+	r := &recording{base: c.http.Transport}
+	c.http.Transport = r
+	return r
+}
+
+// The username is one escaped path segment: a "/" doesn't split it and a
+// "?" doesn't start a query string.
 func TestGet_EscapesTheUsername(t *testing.T) {
 	s, c := fake(t)
-	_, err := c.Get(context.Background(), "a/b c")
+	rec := record(c)
+	_, err := c.Get(context.Background(), "a/b c?d")
 	require.ErrorIs(t, err, auth.ErrKeyLocked)
-	require.Equal(t, 1, s.Calls(http.MethodGet, "/v1/keys/a/b c"), "one path segment, decoded by the server")
+
+	require.Len(t, rec.urls, 1)
+	require.Equal(t, "/v1/keys/a%2Fb%20c%3Fd", rec.urls[0].EscapedPath())
+	require.Empty(t, rec.urls[0].RawQuery, "no query string")
+	require.Equal(t, 1, s.Calls(http.MethodGet, "/v1/keys/a/b c?d"), "one request, the whole username in the path")
+}
+
+// An empty username reads as a locked key, as it did locally, without a
+// call: GET /v1/keys/ is a 404, which would read as a misconfiguration and
+// fail the tool call.
+func TestGet_EmptyUsernameIsLockedWithoutACall(t *testing.T) {
+	s, c := fake(t)
+	rec := record(c)
+	_, err := c.Get(context.Background(), "")
+	require.ErrorIs(t, err, auth.ErrKeyLocked)
+	require.Empty(t, rec.urls, "no request sent")
+	require.Zero(t, s.Calls(http.MethodGet, "/v1/keys/"))
 }
 
 func TestGet_OutageAndGarbageAreUnavailable(t *testing.T) {
@@ -2592,7 +2748,12 @@ const keySize = 32
 // (no client-side key cache). ErrKeyLocked when the key isn't unlocked;
 // anything else, ErrUnavailable included, fails the tool call. The call
 // is by username and carries no session token, so nothing is evicted.
+// An empty username is ErrKeyLocked without a call, as it was locally
+// (GET /v1/keys/ would be a 404, which reads as a misconfiguration).
 func (c *Client) Get(ctx context.Context, username string) ([]byte, error) {
+	if username == "" {
+		return nil, auth.ErrKeyLocked
+	}
 	var out struct {
 		KeyHex string `json:"key_hex"`
 	}
@@ -2613,8 +2774,15 @@ func (c *Client) Get(ctx context.Context, username string) ([]byte, error) {
 Run: `go test ./internal/authclient/... -race`
 Expected: `ok`.
 
-Mutation: in `sessions.go` `doSession`, delete the `if errors.Is(err, auth.ErrInvalidSession) { c.sessions.evict(token) }` block (keep `return err`). Run: `go test ./internal/authclient/ -run InvalidSessionEvicts`
-Expected: `--- FAIL: TestPasskeys_InvalidSessionEvictsTheCachedSession` (`not served from the cache`). Restore it.
+Mutations, each alone, restoring the file afterwards (`git checkout internal/authclient/`):
+1. In `sessions.go` `doSession`, turn the evict off: `if errors.Is(err, auth.ErrInvalidSession) {` → `if false && errors.Is(err, auth.ErrInvalidSession) {` (deleting the block would leave `errors` unused and fail the build instead). Run: `go test ./internal/authclient/ -run InvalidSessionEvicts`
+   Expected: `--- FAIL: TestPasskeys_InvalidSessionEvictsTheCachedSession` (`not served from the cache`).
+2. In `keys.go` send the username unescaped: `url.PathEscape(username)` → `(&url.URL{Path: username}).Path` (the raw string; written so that `net/url` stays imported). Run: `go test ./internal/authclient/ -run TestGet_`
+   Expected: `--- FAIL: TestGet_EscapesTheUsername` (expected `/v1/keys/a%2Fb%20c%3Fd`, actual `/v1/keys/a/b%20c`: the `?d` became a query string).
+3. In `keys.go` delete the `if username == "" { return nil, auth.ErrKeyLocked }` check. Run: `go test ./internal/authclient/ -run TestGet_`
+   Expected: `--- FAIL: TestGet_EmptyUsernameIsLockedWithoutACall`.
+4. In `passkeys.go` replace `base64.RawURLEncoding` with `base64.StdEncoding`. Run: `go test ./internal/authclient/ -run 'Probe|Delete'`
+   Expected: `--- FAIL: TestProbe_RelayShapes` (`"credential_id":"+/8="` where `"-_8"` was expected).
 
 - [ ] **Step 5: Gate**
 
@@ -3031,7 +3199,7 @@ git commit -m "Log failed session checks in httpapi" -m "Co-Authored-By: Claude 
 ### Task 7: Web UI — statuses and messages for miranda-auth's error codes
 
 **Files:**
-- Modify: `internal/webui/auth.go`, `webauthn.go`, `view.go`, `templates/login.html`, `i18n/locales/{ru,be,en}.json`, `static/js/webauthn.js`, `static/js/screens/profile.js`, `auth_seam_test.go`
+- Modify: `internal/webui/auth.go`, `webauthn.go`, `view.go`, `templates/login.html`, `i18n/locales/{ru,be,en}.json`, `static/js/webauthn.js`, `static/js/screens/profile.js`, `static/js/auth-fetch.js`, `auth_seam_test.go`
 - Create: `internal/webui/auth_codes_test.go`
 
 **Dependencies:** Task 5 (same files; `bannerWrongPassword`)
@@ -3042,7 +3210,7 @@ The codes with no local counterpart (Plan B open question 1, extraction plan §5
 |---|---|---|
 | anything but `INVALID_CREDENTIALS` and `RATE_LIMITED` (`UNAVAILABLE`, `INTERNAL`, an unexpected code, a transport error) | `POST /login` | `303 /login?error=unavailable` (logged at Warn): a service fault never reads as "wrong password", so nobody retries a right password into the rate limiter. Only `ErrInvalidCredentials` is `?error=1`. |
 | `RATE_LIMITED` | `POST /login` | `303 /login?error=rate_limited&retry=N`, N = `Retry-After` in minutes rounded up, 1–1440; the page shows `login_rate_limited` ("Слишком много неудачных попыток входа. Попробуйте снова через N мин."; be, en translated). Logged at Info with the delay only, never the (unverified) username. |
-| `ORIGIN_NOT_ALLOWED` | every ceremony finish | `403` |
+| `ORIGIN_NOT_ALLOWED` | every ceremony finish | `403` (body `… origin not allowed: <message>`, at login `login failed: <message>`). `auth-fetch.js` no longer treats a `403` from `/api/webauthn/…` as an expired session (every other `401`/`403` still sends the page to `/login?expired=1`), so the profile screen stays put; `registerPasskey` rejects with `.status` and `profile.js` shows `profile_passkey_origin_not_allowed` ("С этого адреса нельзя добавить ключ доступа."; be, en translated) for a `403`. The login page keeps its one generic passkey error (`login_biometric_error`). |
 | `BAD_CREDENTIAL` | `login/finish` | `400` (register/probe finish: 400 as before) |
 | `WEBAUTHN_DISABLED` | every passkey route (passkeys switched off while `Info` was cached) | `404 WEBAUTHN_DISABLED`, the body `requirePasskeys` answers |
 | `UNKNOWN_CREDENTIAL` | `probe-begin` | `404` (was 500) |
@@ -3050,6 +3218,8 @@ The codes with no local counterpart (Plan B open question 1, extraction plan §5
 | `INVALID_CEREMONY`, `INVALID_ASSERTION` | `login/finish` | `401`, as before |
 
 **Changed test (deliberate):** `TestPasskeyRoutes_FollowInfoPerRequest` used `ErrWebAuthnDisabled` as "some passkey error" to prove a route reached its handler (a 500). That error is now itself a 404, so the stub returns a plain error instead; no assertion changes.
+
+`handleLoginSubmit` reads the rate-limit error with `limited, isLimited := errors.AsType[*auth.RateLimitedError](err)` (Go 1.26's generic `errors.AsType`, the module's idiom; same result as `errors.As` with a variable). Executed as `6207e4d` plus the review follow-up `a6c17dc` (the `auth-fetch.js`/`webauthn.js`/`profile.js` 403 handling, the new string, and `handleLoginSubmit`'s doc comment, which still described Plan B's "any other failure is `?error=1`"), folded in here.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3262,18 +3432,34 @@ diff --git a/internal/webui/auth.go b/internal/webui/auth.go
  		Expired:         !outage && query.Get("expired") == "1",
  		Languages:       languageOptions(lang),
  		WebAuthnEnabled: passkeys,
-@@ -216,15 +220,27 @@ func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+@@ -205,10 +209,11 @@ func (h *Handler) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+ 
+ // handleLoginSubmit logs in with the password form. The Authenticator
+ // verifies the password, unlocks the user's key best-effort (a keyring
+-// failure never fails a login) and creates the session. An unreachable auth
+-// backend redirects back with ?error=unavailable ("auth service
+-// unavailable", never the wrong-password message); any other failure with
+-// ?error=1.
++// failure never fails a login) and creates the session. A failure redirects
++// back to the login page: only ErrInvalidCredentials (and an unparseable
++// form) with ?error=1, the wrong-password message; a RATE_LIMITED refusal
++// with ?error=rate_limited&retry=N (minutes); every other failure with
++// ?error=unavailable ("auth service unavailable").
+ func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+ 	if err := r.ParseForm(); err != nil {
+ 		http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
+@@ -216,15 +221,27 @@ func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
  	}
  
  	sess, err := h.authn.LoginPassword(r.Context(), r.FormValue("username"), r.FormValue("password"))
 -	if errors.Is(err, auth.ErrUnavailable) {
-+	var limited *auth.RateLimitedError
++	limited, isLimited := errors.AsType[*auth.RateLimitedError](err)
 +	switch {
 +	case err == nil:
 +	case errors.Is(err, auth.ErrInvalidCredentials):
 +		http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
 +		return
-+	case errors.As(err, &limited):
++	case isLimited:
 +		// Not the username: it is unverified, and people type passwords
 +		// into username boxes.
 +		h.logger.Info("auth: password login rate-limited", "retry_after", limited.RetryAfter)
@@ -3295,7 +3481,7 @@ diff --git a/internal/webui/auth.go b/internal/webui/auth.go
  	user, ok := h.users.Get(sess.User.Username)
  	if !ok {
  		h.dropOrphanSession(r.Context(), sess)
-@@ -236,6 +252,25 @@ func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+@@ -236,6 +253,25 @@ func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
  	http.Redirect(w, r, "/", http.StatusSeeOther)
  }
  
@@ -3324,15 +3510,16 @@ diff --git a/internal/webui/auth.go b/internal/webui/auth.go
 diff --git a/internal/webui/i18n/locales/be.json b/internal/webui/i18n/locales/be.json
 --- a/internal/webui/i18n/locales/be.json
 +++ b/internal/webui/i18n/locales/be.json
-@@ -72,6 +72,7 @@
+@@ -72,6 +72,8 @@
    "profile_add_passkey_cancel": "Скасаваць",
    "profile_passkey_nickname_placeholder": "напрыклад, iPhone",
    "profile_no_passkeys": "Пакуль няма прывязаных ключоў.",
 +  "profile_passkey_last_slot": "У гэтым ключы доступу захоўваецца ваш адзіны ключ шыфравання, таму яго нельга выдаліць.",
++  "profile_passkey_origin_not_allowed": "З гэтага адраса нельга дадаць ключ доступу.",
    "profile_remove_button": "Выдаліць",
    "profile_remove_confirm_label": "Націсніце яшчэ раз, каб пацвердзіць выдаленне",
    "profile_push_title": "Push-апавяшчэнні",
-@@ -90,6 +91,7 @@
+@@ -90,6 +92,7 @@
    "login_error": "Няправільнае імя карыстальніка або пароль.",
    "login_expired": "Сесія скончылася. Калі ласка, увайдзіце зноў.",
    "login_unavailable": "Сэрвіс аўтарызацыі недаступны. Паспрабуйце пазней.",
@@ -3343,15 +3530,16 @@ diff --git a/internal/webui/i18n/locales/be.json b/internal/webui/i18n/locales/b
 diff --git a/internal/webui/i18n/locales/en.json b/internal/webui/i18n/locales/en.json
 --- a/internal/webui/i18n/locales/en.json
 +++ b/internal/webui/i18n/locales/en.json
-@@ -72,6 +72,7 @@
+@@ -72,6 +72,8 @@
    "profile_add_passkey_cancel": "Cancel",
    "profile_passkey_nickname_placeholder": "e.g. iPhone",
    "profile_no_passkeys": "No passkeys registered yet.",
 +  "profile_passkey_last_slot": "This passkey holds your only encryption key slot, so it can't be removed.",
++  "profile_passkey_origin_not_allowed": "Passkeys can't be added from this address.",
    "profile_remove_button": "Remove",
    "profile_remove_confirm_label": "Click again to confirm removing",
    "profile_push_title": "Push notifications",
-@@ -90,6 +91,7 @@
+@@ -90,6 +92,7 @@
    "login_error": "Invalid username or password.",
    "login_expired": "Your session has expired. Please log in again.",
    "login_unavailable": "The sign-in service is unavailable. Try again later.",
@@ -3362,15 +3550,16 @@ diff --git a/internal/webui/i18n/locales/en.json b/internal/webui/i18n/locales/e
 diff --git a/internal/webui/i18n/locales/ru.json b/internal/webui/i18n/locales/ru.json
 --- a/internal/webui/i18n/locales/ru.json
 +++ b/internal/webui/i18n/locales/ru.json
-@@ -72,6 +72,7 @@
+@@ -72,6 +72,8 @@
    "profile_add_passkey_cancel": "Отмена",
    "profile_passkey_nickname_placeholder": "например, iPhone",
    "profile_no_passkeys": "Пока нет привязанных ключей.",
 +  "profile_passkey_last_slot": "В этом ключе доступа хранится ваш единственный ключ шифрования, поэтому его нельзя удалить.",
++  "profile_passkey_origin_not_allowed": "С этого адреса нельзя добавить ключ доступа.",
    "profile_remove_button": "Удалить",
    "profile_remove_confirm_label": "Нажмите ещё раз, чтобы подтвердить удаление",
    "profile_push_title": "Push-уведомления",
-@@ -90,6 +91,7 @@
+@@ -90,6 +92,7 @@
    "login_error": "Неверное имя пользователя или пароль.",
    "login_expired": "Сессия истекла. Пожалуйста, войдите снова.",
    "login_unavailable": "Сервис авторизации недоступен. Попробуйте позже.",
@@ -3393,10 +3582,39 @@ diff --git a/internal/webui/static/js/screens/profile.js b/internal/webui/static
        removeBtn.disabled = false;
        disarm();
      }
+@@ -248,7 +251,12 @@ function mountPasskeys(container) {
+       showToast(t("memory_saved", "Saved"), "success");
+       renderCredentials(listEl);
+     } catch (err) {
+-      showToast(`${t("request_failed", "Request failed:")} ${err}`, "error");
++      // 403: the auth service refused a passkey ceremony from this address
++      // (auth-fetch.js lets this 403 through instead of logging out).
++      const message = err?.status === 403
++        ? t("profile_passkey_origin_not_allowed", "Passkeys can't be added from this address.")
++        : `${t("request_failed", "Request failed:")} ${err}`;
++      showToast(message, "error");
+     } finally {
+       confirmBtn.disabled = false;
+       confirmBtn.textContent = original;
 diff --git a/internal/webui/static/js/webauthn.js b/internal/webui/static/js/webauthn.js
 --- a/internal/webui/static/js/webauthn.js
 +++ b/internal/webui/static/js/webauthn.js
-@@ -273,7 +273,10 @@ export async function listCredentials() {
+@@ -227,7 +227,13 @@ export async function registerPasskey(nickname) {
+     headers: { "Content-Type": "application/json" },
+     body: JSON.stringify(body),
+   });
+-  if (!finishRes.ok) throw new Error(`registration failed: ${finishRes.status} ${await finishRes.text()}`);
++  if (!finishRes.ok) {
++    // .status lets the profile screen tell a 403 (ORIGIN_NOT_ALLOWED)
++    // apart from other failures.
++    const err = new Error(`registration failed: ${finishRes.status} ${await finishRes.text()}`);
++    err.status = finishRes.status;
++    throw err;
++  }
+   rememberPasskeyLogin();
+   const info = await finishRes.json();
+ 
+@@ -273,7 +279,10 @@ export async function listCredentials() {
    return res.json();
  }
  
@@ -3557,15 +3775,62 @@ diff --git a/internal/webui/webauthn.go b/internal/webui/webauthn.go
 
 - [ ] **Step 4: Run the tests**
 
-Run: `go test ./internal/webui/... -race && node --check internal/webui/static/js/webauthn.js && node --input-type=module --check < internal/webui/static/js/screens/profile.js`
-Expected: `ok` (including `TestAllLanguages_HaveTheSameKeys`); both `node --check` runs print nothing.
+Run: `go test ./internal/webui/... -race && node --check internal/webui/static/js/webauthn.js && node --input-type=module --check < internal/webui/static/js/screens/profile.js && node --input-type=module --check < internal/webui/static/js/auth-fetch.js`
+Expected: `ok` (including `TestAllLanguages_HaveTheSameKeys`); the three `node --check` runs print nothing.
 
-- [ ] **Step 5: Gate**
+The repository has no JavaScript test setup, so the `auth-fetch.js` rule is checked by hand: save this as `/tmp/authfetch-check.mjs` (outside the repository) and run `node /tmp/authfetch-check.mjs internal/webui/static/js/auth-fetch.js`.
+
+```javascript
+import { pathToFileURL } from "node:url";
+const mod = pathToFileURL(process.argv[2]).href;
+const cases = [
+  [401, "/api/memory", true],
+  [403, "/api/memory", true],
+  [401, "/api/webauthn/register/finish", true],
+  [403, "/api/webauthn/register/finish", false],
+  [403, "/api/webauthn/register/probe-finish", false],
+  [403, "http://localhost:8080/api/webauthn/register/finish", false],
+  [403, "REQ:/api/webauthn/register/finish", false],
+  [403, "REQ:/api/history", true],
+  [409, "/api/webauthn/credentials/AQID", false],
+  [200, "/api/memory", false],
+];
+let n = 0, bad = 0;
+for (const [status, url, wantRedirect] of cases) {
+  globalThis.location = { href: "http://localhost:8080/" };
+  globalThis.window = { fetch: async () => new Response(null, { status }) };
+  await import(mod + "?" + n++);
+  const input = url.startsWith("REQ:") ? new Request(new URL(url.slice(4), "http://localhost:8080")) : url;
+  const res = await window.fetch(input);
+  const redirected = location.href === "/login?expired=1";
+  const ok = redirected === wantRedirect && res.status === status;
+  if (!ok) bad++;
+  console.log(`${ok ? "PASS" : "FAIL"} ${status} ${url} -> redirect=${redirected}`);
+}
+process.exit(bad ? 1 : 0);
+```
+Expected: ten `PASS` lines, exit status 0. Against the previous `auth-fetch.js` (`git show HEAD:internal/webui/static/js/auth-fetch.js > /tmp/old-auth-fetch.js`) the four `/api/webauthn/` 403 cases print `FAIL … redirect=true`.
+
+- [ ] **Step 5: Mutation checks**
+
+Each one alone, restoring the file afterwards (`git checkout internal/webui/`):
+1. `retryMinutes` rounds down: `math.Ceil(d.Minutes())` → `math.Floor(d.Minutes())`. Run: `go test ./internal/webui/ -run 'RateLimited|Retry'`
+   Expected: `--- FAIL: TestPasswordLogin_RateLimitedRedirectsWithTheMinutes` (`retry=1` where `retry=2` was expected for 1m1s).
+2. `ORIGIN_NOT_ALLOWED` answers 400: in `passkeyAuthError` replace `http.StatusForbidden` with `http.StatusBadRequest`. Run: `go test ./internal/webui/ -run 'OriginNot|StatusPerCode'`
+   Expected: `--- FAIL: TestPasskeyCeremonies_OriginNotAllowedIs403` (`expected: 403`, `actual: 400`, `/api/webauthn/register/finish`); `TestPasskeyLoginFinish_StatusPerCode` still passes (login/finish maps the code in `passkeyLoginStatus`).
+3. `WEBAUTHN_DISABLED` answers 401: in `passkeyAuthError` replace the `ErrWebAuthnDisabled` case's `http.StatusNotFound` with `http.StatusUnauthorized`. Run: `go test ./internal/webui/ -run 'SinceInfo|FollowInfo'`
+   Expected: `--- FAIL: TestPasskeyEndpoints_WebAuthnDisabledSinceInfoWasAnswered` (`expected: 404`, `actual: 401`).
+4. No 1440 clamp: `return min(max(1, int(math.Ceil(d.Minutes()))), maxRetryMinutes)` → `return max(1, int(math.Ceil(d.Minutes())))`. Run: `go test ./internal/webui/ -run 'RateLimited|Retry'`
+   Expected: `--- FAIL: TestPasswordLogin_RateLimitedRedirectsWithTheMinutes` (`retry=6000` where `retry=1440` was expected for 100 h).
+5. `LAST_KEY_SLOT` falls through to 500: in `handleWebAuthnDeleteCredential` change `if errors.Is(err, auth.ErrLastKeySlot) {` to `if false && errors.Is(err, auth.ErrLastKeySlot) {`. Run: `go test ./internal/webui/ -run LastKey`
+   Expected: `--- FAIL: TestDeleteCredential_LastKeySlotIs409` (`expected: 409`, `actual: 500`).
+
+- [ ] **Step 6: Gate**
 
 Run: `make check` and `go mod tidy -diff`
 Expected: exit status 0; gofmt/goimports change nothing (`git status` lists only this task's files), `golangci-lint` reports `0 issues.`, govulncheck reports `Your code is affected by 0 vulnerabilities.`, every `go test ./... -race` package is `ok`, `go mod tidy -diff` prints nothing.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add internal/webui
@@ -3587,7 +3852,11 @@ git commit -m "Map miranda-auth error codes to web UI statuses and messages" -m 
 Start-up checks, never fatal (§3):
 - `checkAuthUsers` calls `Users` with a 5 s timeout and logs `Warn("auth: user in users.yaml is unknown to the auth service and can't log in", "username", …)` per missing user; a failed call is one `Warn` and the check is skipped.
 - `warnUnusedPasswordHashes` (remote mode only) lists the `users.yaml` users that still carry a `password_hash`, which remote mode ignores.
-- `warnMissingAuthDatabases` (remote mode only; review finding) logs a `Warn` naming `storage.keyring_sqlite_path` or `storage.webauthn_sqlite_path` when it is set but the file does not exist. In remote mode these paths exist only for Miranda's backup (decision D8), and the backup skips a missing file without a word, so a typo would quietly stop backing up the keyring. Not an error: Miranda still starts.
+- `warnMissingAuthDatabases` (remote mode only; review finding) logs a `Warn` naming `storage.keyring_sqlite_path` or `storage.webauthn_sqlite_path` when it is set but Miranda cannot `stat` the file: `auth: the database file this setting names does not exist, so the backup skips it; point it at miranda-auth's file` for a missing file, `auth: the database file this setting names cannot be read, so the backup skips it; let Miranda's user read miranda-auth's file` for any other error (a data directory Miranda's user may not search). In remote mode these paths exist only for Miranda's backup (decision D8), and the backup skips a source it cannot stat without a word, so a typo or a permission would quietly stop backing up the keyring. Not an error: Miranda still starts. It cannot notice a path that was never repointed: Miranda's own `./data/keyring.db` exists, so the runbook checks the configured paths and the archive's contents (Task 12 Step 11).
+
+What the operator sees when remote mode can't start (`run` returns the error and `main` logs `level=ERROR msg=fatal error="…"`): an empty token → `main: auth.mode remote: environment variable MIRANDA_AUTH_CLIENT_TOKEN (auth.token_env) is empty`; an unreadable `ca_cert` → `main: auth.ca_cert: open …: no such file or directory`; a file that holds no PEM certificate → `main: auth.mode remote: authclient: ca_cert holds no PEM certificate`. A readable but wrong certificate, or miranda-auth down while Miranda starts, is not fatal: the users check logs one `Warn` (`auth: could not list the auth service's users; skipping the users check`) and every page answers `502` until it can reach miranda-auth.
+
+`TestBuildAuth_LocalModeIsAuthlocal` also asks the local `Authenticator` for `Info` and requires `WebAuthnEnabled` to be false with passkeys off: the WebAuthn dependency must stay a true nil interface, not a nil `*webauthn.Service`. That check and the "cannot be read" warning (`TestWarnMissingAuthDatabases_UnreadableIsAWarn`, skipped as root or on Windows) came from the Task 8 review: follow-up `6cecd14` in the executed branch, folded in here.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3602,6 +3871,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -3682,6 +3952,12 @@ func TestBuildAuth_LocalModeIsAuthlocal(t *testing.T) {
 	require.True(t, ok)
 	_, ok = backend.keys.(*authlocal.KeyProvider)
 	require.True(t, ok)
+
+	// Passkeys are off by default: the WebAuthn dependency must be a true
+	// nil interface, not a nil *webauthn.Service, or Info reports them on.
+	info, err := backend.authn.Info(context.Background())
+	require.NoError(t, err)
+	require.False(t, info.WebAuthnEnabled)
 }
 
 func TestCheckAuthUsers_WarnsForUsersTheServiceLacks(t *testing.T) {
@@ -3739,12 +4015,39 @@ func TestWarnMissingAuthDatabases(t *testing.T) {
 	warnMissingAuthDatabases(cfg, logger)
 	require.Contains(t, logs.String(), "level=WARN")
 	require.Contains(t, logs.String(), "setting=storage.webauthn_sqlite_path")
+	require.Contains(t, logs.String(), "does not exist")
 	require.NotContains(t, logs.String(), "storage.keyring_sqlite_path", "that file exists")
 
 	logs.Reset()
 	cfg.Storage.WebAuthnSQLitePath = ""
 	warnMissingAuthDatabases(cfg, logger)
 	require.Empty(t, logs.String(), "an unset path is not checked")
+}
+
+// The backup skips a source it can't stat for any reason, so a file in a
+// directory Miranda's user may not search is warned about too.
+func TestWarnMissingAuthDatabases_UnreadableIsAWarn(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the test user cannot search (not root, not windows)")
+	}
+	locked := filepath.Join(t.TempDir(), "locked")
+	require.NoError(t, os.Mkdir(locked, 0o700))
+	keyring := filepath.Join(locked, "keyring.db")
+	require.NoError(t, os.WriteFile(keyring, nil, 0o600))
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	cfg := config.Default()
+	cfg.Auth.Mode = config.AuthModeRemote
+	cfg.Storage.KeyringSQLitePath = keyring
+	cfg.Storage.WebAuthnSQLitePath = ""
+
+	logger, logs := bufferLogger()
+	warnMissingAuthDatabases(cfg, logger)
+	require.Contains(t, logs.String(), "level=WARN")
+	require.Contains(t, logs.String(), "setting=storage.keyring_sqlite_path")
+	require.Contains(t, logs.String(), "cannot be read")
+	require.NotContains(t, logs.String(), "does not exist")
 }
 ```
 
@@ -3942,10 +4245,11 @@ func warnUnusedPasswordHashes(cfg config.Config, logger *slog.Logger) {
 
 // warnMissingAuthDatabases logs, in remote mode, each of
 // storage.keyring_sqlite_path and storage.webauthn_sqlite_path that is set
-// but names no file. In remote mode they point at miranda-auth's
-// databases only so that Miranda's backup snapshots them (decision D8),
-// and the backup skips a missing file without a word: a typo in the path
-// would quietly stop backing up the keyring. Never fatal.
+// but names no file or one Miranda cannot stat. In remote mode they point
+// at miranda-auth's databases only so that Miranda's backup snapshots them
+// (decision D8), and the backup skips a source it cannot stat without a
+// word: a typo in the path, or a data directory Miranda's user may not
+// read, would quietly stop backing up the keyring. Never fatal.
 func warnMissingAuthDatabases(cfg config.Config, logger *slog.Logger) {
 	if cfg.Auth.Mode != config.AuthModeRemote {
 		return
@@ -3957,9 +4261,15 @@ func warnMissingAuthDatabases(cfg config.Config, logger *slog.Logger) {
 		if db.path == "" {
 			continue
 		}
-		if _, err := os.Stat(db.path); errors.Is(err, fs.ErrNotExist) {
+		_, err := os.Stat(db.path)
+		switch {
+		case err == nil:
+		case errors.Is(err, fs.ErrNotExist):
 			logger.Warn("auth: the database file this setting names does not exist, so the backup skips it; point it at miranda-auth's file",
 				"setting", db.setting, "path", db.path)
+		default:
+			logger.Warn("auth: the database file this setting names cannot be read, so the backup skips it; let Miranda's user read miranda-auth's file",
+				"setting", db.setting, "path", db.path, "error", err)
 		}
 	}
 }
@@ -4159,10 +4469,15 @@ git commit -m "Wire auth.mode remote and warn about users miranda-auth lacks" -m
 
 **Files:**
 - Create: `internal/webui/relay_test.go`
+- Modify: `internal/webui/auth.go` (login length caps)
 
 **Dependencies:** Tasks 4, 7
 
-The web UI over `authclient` over `authtest`: for each row of the §5.2 table, the browser's request goes in, the test checks the exact JSON miranda-auth received (`JSONEq` on the recorded body: a sibling field left inside the credential fails here; the fake's strict decoding catches only top-level fields, since the credential is a raw JSON value in it and in miranda-auth) and what the browser got back. Also the session check (dead cookie 401, outage 502 that keeps the cookie, cached cookie still 204) and logout (B-19 through the web UI). This task adds tests only; they pass on the first run, so Step 2 is a mutation.
+The web UI over `authclient` over `authtest`: for each row of the §5.2 table, the browser's request goes in, the test checks the exact JSON miranda-auth received (`JSONEq` on the recorded body: a sibling field left inside the credential fails here; the fake's strict decoding catches only top-level fields, since the credential is a raw JSON value in it and in miranda-auth) and what the browser got back. Also the session check (dead cookie 401, outage 502 that keeps the cookie, cached cookie still 204, and the exact introspect body) and logout (B-19 through the web UI). Credential ids are the bytes `fb ff` (`-_8`; standard base64 would be `+/8=`), so a relay that encodes them with the wrong alphabet fails the `JSONEq`.
+
+**Login length caps (final review of Part 1):** miranda-auth refuses a body over 64 KB with `400 BAD_REQUEST`, which Miranda maps to "unavailable" (a misconfiguration code), and an oversized login should be neither an outage nor a failure counted against anyone's rate limit. `handleLoginSubmit` now reads the form through `http.MaxBytesReader` (16 KB, `maxLoginFormBytes`) and refuses a username over 256 bytes or a password over 4096 bytes (`maxLoginUsernameBytes`, `maxLoginPasswordBytes`): each is `303 /login?error=1`, the wrong-password answer, decided in Miranda without a request to miranda-auth. A login at the limits is still sent. Its doc comment also says that `ErrInternal` from the backend is "unavailable" too.
+
+Executed as `fe1f47b`, the review follow-up `df27f4d` (the `fb ff` ids, the introspect body) and the relay half of the final follow-up `b468ab2` (the caps and `TestRelay_PasswordLogin_OversizedNeverReachesTheService`), folded in here. The relay rows pass on the first run (they test Tasks 4 and 7); the caps test fails until Step 3.
 
 - [ ] **Step 1: Write the tests**
 
@@ -4179,6 +4494,7 @@ package webui
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -4262,6 +4578,35 @@ func TestRelay_PasswordLogin(t *testing.T) {
 	require.Equal(t, "/login?error=rate_limited&retry=14", rec.Header().Get("Location"))
 }
 
+// An oversized username, password or form is a wrong-password answer
+// decided in Miranda: miranda-auth would refuse the body (400 BAD_REQUEST
+// over its 64 KB limit, which reads as misconfiguration, i.e. an outage),
+// and no failure must count against the user's rate limit. A login just
+// under the limits still reaches the service.
+func TestRelay_PasswordLogin_OversizedNeverReachesTheService(t *testing.T) {
+	r := newRelayStack(t)
+	cases := map[string]url.Values{
+		"username over 256 bytes":  {"username": {strings.Repeat("a", maxLoginUsernameBytes+1)}, "password": {"pw"}},
+		"password over 4096 bytes": {"username": {"alex"}, "password": {strings.Repeat("p", maxLoginPasswordBytes+1)}},
+		// Both fields within their caps; the body is not.
+		"form over 16 KB": {"username": {"alex"}, "password": {"pw"}, "padding": {strings.Repeat("x", maxLoginFormBytes)}},
+	}
+	for name, form := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := r.serve(req)
+		require.Equal(t, http.StatusSeeOther, rec.Code, name)
+		require.Equal(t, "/login?error=1", rec.Header().Get("Location"), name)
+	}
+	require.Zero(t, r.auth.Calls(http.MethodPost, "/v1/login/password"), "no oversized login reaches miranda-auth")
+
+	rec := postLoginForm(r.h, strings.Repeat("a", maxLoginUsernameBytes), strings.Repeat("p", maxLoginPasswordBytes))
+	require.Equal(t, "/login?error=1", rec.Header().Get("Location"), "an unknown user, answered by the service")
+	require.Equal(t, 1, r.auth.Calls(http.MethodPost, "/v1/login/password"), "at the limits the login is sent")
+	rec = postLoginForm(r.h, "alex", "pw")
+	require.Equal(t, "/", rec.Header().Get("Location"), "a normal login is unaffected")
+}
+
 func TestRelay_PasskeyLogin(t *testing.T) {
 	r := newRelayStack(t)
 	r.auth.SetPasskeyUser("alex")
@@ -4307,21 +4652,21 @@ func TestRelay_Probe(t *testing.T) {
 	r := newRelayStack(t)
 	token := r.session(t)
 
-	begin := r.call(http.MethodPost, "/api/webauthn/register/probe-begin", token, `{"credentialId":"AQID"}`)
+	begin := r.call(http.MethodPost, "/api/webauthn/register/probe-begin", token, `{"credentialId":"-_8"}`)
 	require.Equal(t, http.StatusOK, begin.Code)
 	require.JSONEq(t, `{"publicKey":{"challenge":"cHJvYmU"}}`, begin.Body.String())
-	require.JSONEq(t, `{"session_token":"`+token+`","credential_id":"AQID"}`, r.lastBody(t, "/v1/webauthn/register/probe-begin"))
+	require.JSONEq(t, `{"session_token":"`+token+`","credential_id":"-_8"}`, r.lastBody(t, "/v1/webauthn/register/probe-begin"))
 
-	finish := r.call(http.MethodPost, "/api/webauthn/register/probe-finish", token, `{"id":"cred","credentialId":"AQID"}`)
+	finish := r.call(http.MethodPost, "/api/webauthn/register/probe-finish", token, `{"id":"cred","credentialId":"-_8"}`)
 	require.Equal(t, http.StatusNoContent, finish.Code)
 	require.JSONEq(t, `{"session_token":"`+token+`","credential":{"id":"cred"}}`, r.lastBody(t, "/v1/webauthn/register/probe-finish"))
 
 	for code, status := range map[string]int{"NO_PRF": 422, "SLOT_FAILED": 409, "PROBE_FAILED": 400} {
 		r.auth.Respond(http.MethodPost, "/v1/webauthn/register/probe-finish", authtest.Response{Status: 400, Body: `{"error":{"code":"` + code + `","message":"m"}}`})
-		require.Equal(t, status, r.call(http.MethodPost, "/api/webauthn/register/probe-finish", token, `{"id":"cred","credentialId":"AQID"}`).Code, code)
+		require.Equal(t, status, r.call(http.MethodPost, "/api/webauthn/register/probe-finish", token, `{"id":"cred","credentialId":"-_8"}`).Code, code)
 	}
 	r.auth.Respond(http.MethodPost, "/v1/webauthn/register/probe-begin", authtest.Response{Status: 404, Body: `{"error":{"code":"UNKNOWN_CREDENTIAL","message":"m"}}`})
-	require.Equal(t, http.StatusNotFound, r.call(http.MethodPost, "/api/webauthn/register/probe-begin", token, `{"credentialId":"AQID"}`).Code)
+	require.Equal(t, http.StatusNotFound, r.call(http.MethodPost, "/api/webauthn/register/probe-begin", token, `{"credentialId":"-_8"}`).Code)
 }
 
 func TestRelay_ListAndDelete(t *testing.T) {
@@ -4338,12 +4683,12 @@ func TestRelay_ListAndDelete(t *testing.T) {
 	list = r.call(http.MethodGet, "/api/webauthn/credentials", token, "")
 	require.JSONEq(t, `[{"id":"AQID","nickname":"iPhone","transports":"internal","created_at":"c"}]`, list.Body.String(), "a bare array")
 
-	del := r.call(http.MethodDelete, "/api/webauthn/credentials/AQID", token, "")
+	del := r.call(http.MethodDelete, "/api/webauthn/credentials/-_8", token, "")
 	require.Equal(t, http.StatusNoContent, del.Code)
-	require.JSONEq(t, `{"session_token":"`+token+`","credential_id":"AQID"}`, r.lastBody(t, "/v1/webauthn/credentials/delete"))
+	require.JSONEq(t, `{"session_token":"`+token+`","credential_id":"-_8"}`, r.lastBody(t, "/v1/webauthn/credentials/delete"))
 
 	r.auth.Respond(http.MethodPost, "/v1/webauthn/credentials/delete", authtest.Response{Status: 409, Body: `{"error":{"code":"LAST_KEY_SLOT","message":"m"}}`})
-	del = r.call(http.MethodDelete, "/api/webauthn/credentials/AQID", token, "")
+	del = r.call(http.MethodDelete, "/api/webauthn/credentials/-_8", token, "")
 	require.Equal(t, http.StatusConflict, del.Code)
 }
 
@@ -4354,6 +4699,7 @@ func TestRelay_SessionCheck(t *testing.T) {
 	token := r.session(t)
 
 	require.Equal(t, http.StatusNoContent, r.call(http.MethodGet, "/api/session", token, "").Code)
+	require.JSONEq(t, `{"session_token":"`+token+`"}`, r.lastBody(t, "/v1/sessions/introspect"))
 	require.Equal(t, http.StatusUnauthorized, r.call(http.MethodGet, "/api/session", "unknown", "").Code)
 
 	r.auth.SetDown(true)
@@ -4379,23 +4725,90 @@ func TestRelay_Logout(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run them, then prove they can fail**
+- [ ] **Step 2: Run them and watch the caps test fail**
+
+Run: `go test ./internal/webui/ -run Relay`
+Expected: the build fails: `undefined: maxLoginUsernameBytes`, `undefined: maxLoginPasswordBytes`, `undefined: maxLoginFormBytes`. (With the three constants added and nothing else, `TestRelay_PasswordLogin_OversizedNeverReachesTheService` fails: the oversized logins reach `POST /v1/login/password`.)
+
+- [ ] **Step 3: Cap the login form**
+
+~~~diff
+diff --git a/internal/webui/auth.go b/internal/webui/auth.go
+--- a/internal/webui/auth.go
++++ b/internal/webui/auth.go
+@@ -207,20 +207,40 @@ func (h *Handler) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+ 	_ = h.loginTmpl.Execute(w, data)
+ }
+ 
++// Caps on the password form, checked before the auth backend is called:
++// generous for any real username or password, and well under miranda-auth's
++// 64 KB body limit, so an oversized submit is a wrong-password answer
++// decided here instead of a 400 that reads as an outage, and it counts no
++// failure against anyone's rate limit.
++const (
++	maxLoginFormBytes     = 16 << 10
++	maxLoginUsernameBytes = 256
++	maxLoginPasswordBytes = 4096
++)
++
+ // handleLoginSubmit logs in with the password form. The Authenticator
+ // verifies the password, unlocks the user's key best-effort (a keyring
+ // failure never fails a login) and creates the session. A failure redirects
+ // back to the login page: only ErrInvalidCredentials (and an unparseable
+-// form) with ?error=1, the wrong-password message; a RATE_LIMITED refusal
+-// with ?error=rate_limited&retry=N (minutes); every other failure with
+-// ?error=unavailable ("auth service unavailable").
++// or oversized form, which never reaches the backend) with ?error=1, the
++// wrong-password message; a RATE_LIMITED refusal with
++// ?error=rate_limited&retry=N (minutes); every other failure with
++// ?error=unavailable ("auth service unavailable"), ErrInternal from the
++// backend included (the local implementation returns it only if
++// crypto/rand fails, which in practice it doesn't).
+ func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
++	r.Body = http.MaxBytesReader(w, r.Body, maxLoginFormBytes)
+ 	if err := r.ParseForm(); err != nil {
+ 		http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
+ 		return
+ 	}
++	username, password := r.FormValue("username"), r.FormValue("password")
++	if len(username) > maxLoginUsernameBytes || len(password) > maxLoginPasswordBytes {
++		http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
++		return
++	}
+ 
+-	sess, err := h.authn.LoginPassword(r.Context(), r.FormValue("username"), r.FormValue("password"))
++	sess, err := h.authn.LoginPassword(r.Context(), username, password)
+ 	limited, isLimited := errors.AsType[*auth.RateLimitedError](err)
+ 	switch {
+ 	case err == nil:
+~~~
+
+- [ ] **Step 4: Run them, then prove they can fail**
 
 Run: `go test ./internal/webui/ -run Relay -race`
 Expected: `ok`.
 
-Mutation: in `internal/authclient/passkeys.go` replace `cred, err := withoutField(credential, "nickname")` with `cred, err := credential, error(nil)`. Run: `go test ./internal/webui/ -run Relay_Registration`
-Expected: `--- FAIL: TestRelay_Registration`: the `JSONEq` on the body miranda-auth received fails, the actual `credential` still holds `"nickname":"iPhone"`. (authtest accepts that body, as miranda-auth would: unknown fields inside the credential are ignored.) Restore the line (`git checkout internal/authclient/passkeys.go`).
+Mutations, each alone, restoring the file afterwards (`git checkout internal/authclient/ internal/webui/`):
+1. In `internal/authclient/passkeys.go` replace `cred, err := withoutField(credential, "nickname")` with `cred, err := credential, error(nil)`. Run: `go test ./internal/webui/ -run Relay_Registration`
+   Expected: `--- FAIL: TestRelay_Registration`: the `JSONEq` on the body miranda-auth received fails, the actual `credential` still holds `"nickname":"iPhone"`. (authtest accepts that body, as miranda-auth would: unknown fields inside the credential are ignored.)
+2. In `passkeys.go` `DeleteCredential` use `base64.StdEncoding`. Run: `go test ./internal/webui/ -run Relay`
+   Expected: `--- FAIL: TestRelay_ListAndDelete` (`"credential_id":"+/8="`).
+3. The same in `BeginProbe`. Run: `go test ./internal/webui/ -run Relay`
+   Expected: `--- FAIL: TestRelay_Probe`.
+4. In `handleLoginSubmit` replace the length condition with `false`. Run: `go test ./internal/webui/ -run Relay_PasswordLogin`
+   Expected: `--- FAIL: TestRelay_PasswordLogin_OversizedNeverReachesTheService` (`no oversized login reaches miranda-auth`: 2 calls).
+5. Delete the `http.MaxBytesReader` line. Run: `go test ./internal/webui/ -run Relay_PasswordLogin`
+   Expected: `--- FAIL: TestRelay_PasswordLogin_OversizedNeverReachesTheService` (`form over 16 KB`: the login went through, `Location: /`).
 
-- [ ] **Step 3: Gate**
+- [ ] **Step 5: Gate**
 
 Run: `make check` and `go mod tidy -diff`
 Expected: exit status 0; gofmt/goimports change nothing (`git status` lists only this task's files), `golangci-lint` reports `0 issues.`, govulncheck reports `Your code is affected by 0 vulnerabilities.`, every `go test ./... -race` package is `ok`, `go mod tidy -diff` prints nothing.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add internal/webui/relay_test.go
+git add internal/webui/relay_test.go internal/webui/auth.go
 git commit -m "Test every relay row against the fake miranda-auth" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -4417,7 +4830,14 @@ git commit -m "Test every relay row against the fake miranda-auth" -m "Co-Author
 
 **`make check` runs it** (owner decision 2): the `check` target becomes `fmt lint vulncheck test-integration` (`test-integration` already runs the whole `make test` suite, so `test` is dropped from the list rather than run twice). Without the sibling repository `test-integration`, and so `make check`, **fails** with a message that names `MIRANDA_AUTH_SRC` and points to `make test`: chosen over skipping, because after Part 2 the web UI characterization tests run only there, and a `make check` that quietly skipped them would pass without them. `make test` is unchanged and needs no sibling.
 
-`test/integration/miranda_auth_test.go` wires Miranda exactly as `auth.mode remote` does (web UI, httpapi, agent loop with the diary MCP server whitelisted for key injection, all on one `authclient.Client`) and covers the spec's list: password login and logout with the key unlocking and locking (`KEY_LOCKED` before any login), wrong password and the rate limit, `Users`/`Info`, passkey registration + PRF probe + list + PRF login + delete through every relay, `ORIGIN_NOT_ALLOWED` from an origin outside the client's `allowed_origins`, the `/ws/logs` WebSocket auth (accepted, then 401 after logout), and the outage: miranda-auth stopped, a cookie checked in the last 60 s still works, any other is 502 and keeps the cookie, the login page is 502 with the banner, a password login says `?error=unavailable`, `KeyProvider.Get` is `ErrUnavailable`, and an encrypted tool call through `/api/v1/input` fails with "error: сервис авторизации недоступен" and is never dispatched.
+`test/integration/miranda_auth_test.go` wires Miranda exactly as `auth.mode remote` does (web UI, httpapi, agent loop with the diary MCP server whitelisted for key injection, all on one `authclient.Client`) and covers the spec's list: password login and logout with the key unlocking and locking (`KEY_LOCKED` before any login), wrong password and the rate limit, `Users`/`Info`, passkey registration + PRF probe + list + PRF login + delete through every relay, `ORIGIN_NOT_ALLOWED` from an origin outside the client's `allowed_origins`, the `/ws/logs` WebSocket auth (accepted, then 401 after logout), and the outage: miranda-auth stopped, a cookie checked in the last 60 s still works, any other is 502 and keeps the cookie, the login page is 502 with the banner, a password login says `?error=unavailable`, `KeyProvider.Get` is `ErrUnavailable`, and an encrypted tool call through `/api/v1/input` fails with "error: сервис авторизации недоступен" and is never dispatched. Beyond the spec's list:
+- **Key lookup escaping** (`TestMirandaAuth_KeyLookupEscapesTheUsername`, from the Task 4 review): `Get("a/b c?d")` reaches the real service as one path segment and is `ErrKeyLocked` (`409 KEY_LOCKED`); unescaped, the real service answers `404 NOT_FOUND`, which the client maps to `ErrUnavailable`. `Get("")` is `ErrKeyLocked` with the service stopped (no request).
+- **Base64url credential ids** against the real service: the virtual authenticator's credential id starts with `fb ff`, so a standard-base64 `credential_id` in probe-begin or delete gets `400 BAD_REQUEST` (`invalid credential_id`) from miranda-auth, a `502` in Miranda.
+- **The certificate pin** (`TestMirandaAuth_CertificatePin`, final review): `cert_sha256` set to the real certificate's fingerprint works; a wrong one fails the TLS handshake (`ErrUnavailable`, not `ErrInvalidCredentials`) and no request reaches miranda-auth's log.
+- **No secrets in either log:** Miranda's own log (the web UI, httpapi and the client log into a buffer, `lockedBuffer`) and miranda-auth's are searched for the password, the session tokens and the client token (`requireNoSecrets`); the password-login test first makes Miranda log a failed session check and a failed login with miranda-auth stopped, so there are lines to search.
+- **What the browser sees:** the rate-limited login page renders "Too many failed sign-in attempts. Try again in 15 min."; the `403` from another origin carries miranda-auth's message (`login failed: this passkey ceremony ran on an origin this client may not use`); the outage login page has the "unavailable" text, the form, and no passkey button.
+
+Executed as `41cd795`, the review follow-up `2914259` (quoted `MIRANDA_AUTH_SRC` in the recipe, `healthy` closes its idle connections, the client token checked in miranda-auth's log, the page and body assertions) and the integration half of the final follow-up `b468ab2` (Miranda's log searched too, `TestMirandaAuth_CertificatePin`), folded in here. Accepted, not changed: a `go test` timeout panic can leave a miranda-auth child running (no process group or parent-death signal).
 
 The stubbed outage (no binary needed) is already covered: `authtest.SetDown` in `TestValidate_OutageIsUnavailableButTheCacheStillAnswers`, `TestGet_OutageAndGarbageAreUnavailable`, `TestRelay_SessionCheck`, `TestCheckAuthUsers_OutageIsAWarnNotFatal`.
 
@@ -4613,6 +5033,7 @@ func healthy(baseURL string, certPEM []byte) bool {
 		return false
 	}
 	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+	defer client.CloseIdleConnections() // one client per poll: leave no keep-alive connection behind
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, baseURL+"/healthz", nil)
 	if err != nil {
 		return false
@@ -4734,8 +5155,11 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"log/slog"
 	"net/http"
@@ -4743,6 +5167,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -4772,6 +5197,11 @@ const (
 	itOrigin   = "https://" + itRPID
 	itOther    = "https://other.example.com" // in rp_origins, not in the miranda client's allowed_origins
 	itPassword = "Zq7-correct-horse-battery"
+
+	// The login page's alert texts as rendered for the web UI's default
+	// language (en; internal/webui/i18n/locales/en.json).
+	itRateLimitedText = "Too many failed sign-in attempts. Try again in 15 min."
+	itUnavailableText = "The sign-in service is unavailable. Try again later."
 )
 
 var itRP = virtualwebauthn.RelyingParty{ID: itRPID, Name: "Miranda Test", Origin: itOrigin}
@@ -4779,6 +5209,7 @@ var itRP = virtualwebauthn.RelyingParty{ID: itRPID, Name: "Miranda Test", Origin
 // authStack is Miranda (web UI + httpapi + agent loop) on a real
 // miranda-auth.
 type authStack struct {
+	logs     *lockedBuffer // Miranda's own log (web UI, httpapi, authclient)
 	bin      *authtest.Binary
 	client   *authclient.Client
 	server   *httptest.Server
@@ -4795,7 +5226,9 @@ func newAuthStack(t *testing.T, cfg authtest.BinaryConfig, responses ...llmtest.
 		cfg.RPID, cfg.RPOrigins, cfg.AllowedOrigins = itRPID, []string{itOrigin, itOther}, []string{itOrigin}
 	}
 	bin := authtest.StartBinary(t, cfg)
-	client, err := authclient.New(authclient.Options{URL: bin.URL, Token: bin.Token, CACertPEM: bin.CertPEM})
+	logs := &lockedBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client, err := authclient.New(authclient.Options{URL: bin.URL, Token: bin.Token, CACertPEM: bin.CertPEM, Logger: logger})
 	require.NoError(t, err)
 
 	historyStore, err := history.Open(filepath.Join(t.TempDir(), "miranda.db"))
@@ -4819,12 +5252,39 @@ func newAuthStack(t *testing.T, cfg authtest.BinaryConfig, responses ...llmtest.
 	orchestrator.SetKeyProvider(client)
 	orchestrator.SetMCPServerExtensions(map[string]agentloop.MCPServerExtension{"diary": {EncryptionKeyArg: "encryption_key"}}, 0)
 
-	logger := slog.New(slog.DiscardHandler)
 	web, err := webui.New(historyStore, memoryStore, orchestrator, nil, client, client, client, registry, "en", "", logger)
 	require.NoError(t, err)
 	ts := httptest.NewServer(httpapi.NewServer(orchestrator, eventHub, "bearer-for-scripts", web, logger, registry, client))
 	t.Cleanup(ts.Close)
-	return &authStack{bin: bin, client: client, server: ts, provider: provider, diary: diary}
+	return &authStack{logs: logs, bin: bin, client: client, server: ts, provider: provider, diary: diary}
+}
+
+// lockedBuffer is a bytes.Buffer safe for the server's goroutines.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// requireNoSecrets checks that neither Miranda's log nor miranda-auth's
+// holds any of secrets (passwords, session tokens, the client token).
+func (s *authStack) requireNoSecrets(t *testing.T, secrets ...string) {
+	t.Helper()
+	for _, secret := range append(secrets, s.bin.Token) {
+		require.NotContains(t, s.logs.String(), secret, "Miranda's log")
+		require.NotContains(t, s.bin.Logs(), secret, "miranda-auth's log")
+	}
 }
 
 // do sends one request with the session cookie (none when empty) and
@@ -4895,8 +5355,17 @@ func TestMirandaAuth_PasswordLoginUnlocksTheKeyAndLogoutLocksIt(t *testing.T) {
 	status, _, _ = s.do(t, http.MethodGet, "/api/session", cookie, "", nil)
 	require.Equal(t, http.StatusUnauthorized, status, "logged out at once, not after the cache TTL")
 
-	require.NotContains(t, s.bin.Logs(), itPassword)
-	require.NotContains(t, s.bin.Logs(), cookie)
+	// Make Miranda log the failures that carry an error (a successful login
+	// and logout log nothing): a session check and a password login while
+	// miranda-auth is down. Neither line may hold the password or a token.
+	s.bin.Stop()
+	status, _, _ = s.do(t, http.MethodGet, "/api/session", cookie, "", nil)
+	require.Equal(t, http.StatusBadGateway, status)
+	location, _ = s.login(t, itPassword)
+	require.Equal(t, "/login?error=unavailable", location)
+	require.Contains(t, s.logs.String(), "auth: session check failed", "the grep below has lines to search")
+	require.Contains(t, s.logs.String(), "auth: password login failed")
+	s.requireNoSecrets(t, itPassword, cookie)
 }
 
 func TestMirandaAuth_WrongPasswordAndRateLimit(t *testing.T) {
@@ -4910,6 +5379,57 @@ func TestMirandaAuth_WrongPasswordAndRateLimit(t *testing.T) {
 	require.Equal(t, "/login?error=rate_limited&retry=15", location)
 	location, _ = s.login(t, itPassword)
 	require.Equal(t, "/login?error=rate_limited&retry=15", location, "locked out for the window, the right password included")
+	status, body, _ := s.do(t, http.MethodGet, location, "", "", nil)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, body, "<span>"+itRateLimitedText+"</span>", "the page renders the minutes from Retry-After")
+}
+
+// KeyProvider.Get escapes the username into one path segment: the real
+// service answers 409 KEY_LOCKED for a single segment naming no configured
+// user, and 404 NOT_FOUND (ErrUnavailable) for a path with more segments
+// or a query. An empty username is ErrKeyLocked without any request: it
+// stays ErrKeyLocked with miranda-auth stopped.
+func TestMirandaAuth_KeyLookupEscapesTheUsername(t *testing.T) {
+	s := newAuthStack(t, authtest.BinaryConfig{})
+
+	_, err := s.client.Get(t.Context(), "a/b c?d")
+	require.ErrorIs(t, err, auth.ErrKeyLocked, "one path segment, an unknown user")
+	require.NotErrorIs(t, err, auth.ErrUnavailable)
+
+	s.bin.Stop()
+	_, err = s.client.Get(t.Context(), "")
+	require.ErrorIs(t, err, auth.ErrKeyLocked, "no request is made for an empty username")
+	require.NotErrorIs(t, err, auth.ErrUnavailable)
+}
+
+// auth.cert_sha256 pins the certificate miranda-auth generated: the right
+// fingerprint works; a wrong one fails the TLS handshake (ErrUnavailable)
+// before any request reaches the service.
+func TestMirandaAuth_CertificatePin(t *testing.T) {
+	s := newAuthStack(t, authtest.BinaryConfig{})
+	block, _ := pem.Decode(s.bin.CertPEM)
+	require.NotNil(t, block)
+	sum := sha256.Sum256(block.Bytes)
+	pin := hex.EncodeToString(sum[:])
+
+	pinned, err := authclient.New(authclient.Options{URL: s.bin.URL, Token: s.bin.Token, CACertPEM: s.bin.CertPEM, CertSHA256: pin})
+	require.NoError(t, err)
+	_, err = pinned.Info(t.Context())
+	require.NoError(t, err)
+	sess, err := pinned.LoginPassword(t.Context(), "alex", itPassword)
+	require.NoError(t, err)
+	require.Equal(t, "alex", sess.User.Username)
+
+	wrong := pin[:len(pin)-1] + map[bool]string{true: "0", false: "1"}[pin[len(pin)-1] != '0']
+	mispinned, err := authclient.New(authclient.Options{URL: s.bin.URL, Token: s.bin.Token, CACertPEM: s.bin.CertPEM, CertSHA256: wrong})
+	require.NoError(t, err)
+	before := strings.Count(s.bin.Logs(), "msg=request")
+	_, err = mispinned.Info(t.Context())
+	require.ErrorIs(t, err, auth.ErrUnavailable)
+	_, err = mispinned.LoginPassword(t.Context(), "alex", itPassword)
+	require.ErrorIs(t, err, auth.ErrUnavailable)
+	require.NotErrorIs(t, err, auth.ErrInvalidCredentials)
+	require.Equal(t, before, strings.Count(s.bin.Logs(), "msg=request"), "no request got past the handshake")
 }
 
 func TestMirandaAuth_UsersListsTheConfiguredUsers(t *testing.T) {
@@ -4960,6 +5480,9 @@ func registerPasskey(t *testing.T, s *authStack, cookie string) *passkey {
 		authenticator: virtualwebauthn.NewAuthenticatorWithOptions(virtualwebauthn.AuthenticatorOptions{UserHandle: []byte(opts.UserID)}),
 		credential:    virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2),
 	}
+	// An id whose base64url and standard base64 differ ("-_8…" vs "+/8…"),
+	// so the probe and delete relays prove they send base64url.
+	pk.credential.ID[0], pk.credential.ID[1] = 0xfb, 0xff
 	var att map[string]any
 	require.NoError(t, json.Unmarshal([]byte(virtualwebauthn.CreateAttestationResponse(itRP, pk.authenticator, pk.credential, *opts)), &att))
 	att["nickname"] = "Phone"
@@ -5037,6 +5560,9 @@ func TestMirandaAuth_PasskeyLoginFromAnotherOriginIs403(t *testing.T) {
 	status, out, set := s.do(t, http.MethodPost, "/api/webauthn/login/finish", "", "application/json",
 		pk.assertion(t, other, body, nil, "ceremonyId", begin.CeremonyID))
 	require.Equal(t, http.StatusForbidden, status, out)
+	// The web UI relays miranda-auth's ORIGIN_NOT_ALLOWED message, not the
+	// code itself (passkey login failures are one generic text in login.js).
+	require.Equal(t, "login failed: this passkey ceremony ran on an origin this client may not use\n", out)
 	require.Empty(t, set)
 }
 
@@ -5082,8 +5608,11 @@ func TestMirandaAuth_Outage(t *testing.T) {
 	status, body, set := s.do(t, http.MethodGet, "/api/session", uncached+"-x", "", nil)
 	require.Equal(t, http.StatusBadGateway, status, body)
 	require.Empty(t, set, "the cookie is kept")
-	status, _, _ = s.do(t, http.MethodGet, "/login", uncached+"-x", "", nil)
+	status, body, _ = s.do(t, http.MethodGet, "/login", uncached+"-x", "", nil)
 	require.Equal(t, http.StatusBadGateway, status, "the login page shows the unavailable banner")
+	require.Contains(t, body, "<span>"+itUnavailableText+"</span>")
+	require.NotContains(t, body, `id="password-divider"`, "no passkey button while miranda-auth can't answer")
+	require.Contains(t, body, `name="password"`, "the form is still there")
 
 	location, _ := s.login(t, itPassword)
 	require.Equal(t, "/login?error=unavailable", location)
@@ -5096,6 +5625,9 @@ func TestMirandaAuth_Outage(t *testing.T) {
 	require.Empty(t, s.diary.CallsSnapshot(), "never dispatched without the key")
 	last := s.provider.Requests[len(s.provider.Requests)-1].Messages
 	require.Equal(t, "error: сервис авторизации недоступен", last[len(last)-1].Content)
+
+	require.Contains(t, s.logs.String(), "auth: session check failed", "the outage reached Miranda's log")
+	s.requireNoSecrets(t, itPassword, cached, uncached)
 }
 ```
 
@@ -5121,13 +5653,13 @@ diff --git a/Makefile b/Makefile
 +# rather than quietly skipping the real-service tests.
 +MIRANDA_AUTH_SRC ?= ../miranda-auth
 +test-integration:
-+	@test -f $(MIRANDA_AUTH_SRC)/go.mod || { \
++	@test -f "$(MIRANDA_AUTH_SRC)/go.mod" || { \
 +	  echo "test-integration: miranda-auth not found at MIRANDA_AUTH_SRC=$(MIRANDA_AUTH_SRC)." >&2; \
 +	  echo "Clone it next to this repository or set MIRANDA_AUTH_SRC=<path>; 'make test' runs the suite without the real-service tests." >&2; \
 +	  exit 1; }
-+	@echo "test-integration: miranda-auth from $(MIRANDA_AUTH_SRC) at $$(git -C $(MIRANDA_AUTH_SRC) describe --always --dirty 2>/dev/null || echo 'an unknown commit')"
++	@echo "test-integration: miranda-auth from $(MIRANDA_AUTH_SRC) at $$(git -C "$(MIRANDA_AUTH_SRC)" describe --always --dirty 2>/dev/null || echo 'an unknown commit')"
 +	@bin="$$(mktemp -d)"; trap 'rm -rf "$$bin"' EXIT; \
-+	CGO_ENABLED=0 go build -C $(MIRANDA_AUTH_SRC) -o "$$bin/miranda-auth" ./cmd/miranda-auth && \
++	CGO_ENABLED=0 go build -C "$(MIRANDA_AUTH_SRC)" -o "$$bin/miranda-auth" ./cmd/miranda-auth && \
 +	MIRANDA_AUTH_BIN="$$bin/miranda-auth" go test ./... -race -count=1
 +
 +# test-integration is the whole `make test` suite plus the real-service tests.
@@ -5140,13 +5672,13 @@ diff --git a/Makefile b/Makefile
 - [ ] **Step 2: Run them without and with the binary**
 
 Run: `go test ./test/integration/ -run MirandaAuth -v`
-Expected: seven `--- SKIP` lines (`MIRANDA_AUTH_BIN is unset`).
+Expected: nine `--- SKIP` lines (`MIRANDA_AUTH_BIN is unset`).
 
 Run: `make test-integration`
-Expected: the `test-integration: miranda-auth from ../miranda-auth at <commit>` line, then every package `ok`. `go test ./test/integration/ -run MirandaAuth -v` with `MIRANDA_AUTH_BIN` set (as the target does) shows seven `--- PASS`; the WebSocket test takes about 0.1 s, the suite about a minute (`internal/webui`'s characterization tests run Argon2id).
+Expected: the `test-integration: miranda-auth from ../miranda-auth at <commit>` line, then every package `ok`. `go test ./test/integration/ -run MirandaAuth -v` with `MIRANDA_AUTH_BIN` set (as the target does) shows nine `--- PASS`; the WebSocket test takes about 0.1 s, the suite about a minute (`internal/webui`'s characterization tests run Argon2id).
 
-Run: `make test-integration MIRANDA_AUTH_SRC=/nonexistent`
-Expected: exit status 2, nothing built or tested, and on stderr:
+Run: `make test-integration MIRANDA_AUTH_SRC=/nonexistent; echo "exit=$?"`
+Expected: `exit=2` (the recipe's `exit 1` is reported by make as its own exit status 2, after `make: *** [test-integration] Error 1`), nothing built or tested, and on stderr:
 ```
 test-integration: miranda-auth not found at MIRANDA_AUTH_SRC=/nonexistent.
 Clone it next to this repository or set MIRANDA_AUTH_SRC=<path>; 'make test' runs the suite without the real-service tests.
@@ -5155,7 +5687,19 @@ Run: `make -n check | tail -3`
 Expected: the `go build -C ../miranda-auth …` and `MIRANDA_AUTH_BIN=… go test ./... -race -count=1` lines (the `check` target ends in `test-integration`).
 
 Run: `go test ./internal/webui/ ./test/integration/ ./internal/authclient/authtest/ -race -count=3 -p 3` with `MIRANDA_AUTH_BIN` set
-Expected: three `ok` (many real miranda-auth processes starting in parallel). Mutation: set `startAttempts` to 1 and run `go test ./internal/authclient/authtest/ -run Retries` with `MIRANDA_AUTH_BIN` set: `--- FAIL: TestStartBinary_RetriesWhenThePortIsTaken` (`miranda-auth's port was taken before it could bind it`). Restore it.
+Expected: three `ok` (many real miranda-auth processes starting in parallel).
+
+Mutations, with `MIRANDA_AUTH_BIN` set, each alone, restoring the file afterwards:
+1. Set `startAttempts` to 1. Run: `go test ./internal/authclient/authtest/ -run Retries`
+   Expected: `--- FAIL: TestStartBinary_RetriesWhenThePortIsTaken` (`miranda-auth's port was taken before it could bind it`).
+2. In `internal/authclient/keys.go` replace `url.PathEscape(username)` with `(&url.URL{Path: username}).Path` (unescaped, as in Task 4's mutation 2). Run: `go test ./test/integration/ -run KeyLookup`
+   Expected: `--- FAIL: TestMirandaAuth_KeyLookupEscapesTheUsername` (the real service answers `404 NOT_FOUND`: `ErrUnavailable`, not `ErrKeyLocked`).
+3. Delete `Get`'s empty-username check. Run: `go test ./test/integration/ -run KeyLookup`
+   Expected: `--- FAIL: TestMirandaAuth_KeyLookupEscapesTheUsername` (`GET /v1/keys/` to a stopped service: `ErrUnavailable`).
+4. In `internal/authclient/passkeys.go` replace every `base64.RawURLEncoding` with `base64.StdEncoding`. Run: `go test ./test/integration/ -run PasskeyWithPRF`
+   Expected: `--- FAIL: TestMirandaAuth_PasskeyWithPRF` (probe-begin: miranda-auth answers `400 BAD_REQUEST`, Miranda `502`).
+5. In `internal/authclient/client.go` make `pinnedTLS` ignore the fingerprint (`fingerprint = ""` as its first line). Run: `go test ./test/integration/ -run CertificatePin`
+   Expected: `--- FAIL: TestMirandaAuth_CertificatePin` (the wrong pin is accepted).
 
 - [ ] **Step 3: Gate**
 
@@ -5321,6 +5865,8 @@ git commit -m "Document auth.mode remote" -m "Co-Authored-By: Claude Opus 5.5 <n
 
 **Why the databases are copied again:** the rehearsal (Plan A's README, First deploy steps 1–9) copied Miranda's `keyring.db` and `webauthn.db` into miranda-auth, but Miranda kept running in local mode afterwards, so those copies are **stale**: any passkey registered or key slot added since is missing from them. This runbook copies the current files over again, with both services stopped.
 
+**Reading the log of one start.** Miranda logs with slog's text format (`time=… level=INFO msg="…" key=value …`). Every check below reads only the run it just started: note the time before `systemctl … start` and pass it to `journalctl --since`; never `journalctl -n 50`, which can miss the line or count one from an earlier run (in a rollback, an earlier remote-mode run's `auth: using miranda-auth` line). Equivalent, where systemd records it for user units: `journalctl --user _SYSTEMD_INVOCATION_ID="$(systemctl --user show -p InvocationID --value miranda)" --no-pager` (if it prints nothing, use `--since`).
+
 **Abort before Step 10:** until Miranda is started in remote mode (Step 10), nothing has written to miranda-auth's copies on Miranda's behalf and Miranda's own `data/*.db` are still the live ones. To abort anywhere in Steps 3–9: `systemctl --user stop miranda-auth`; if Step 9 already edited Miranda's config, restore it exactly as in Step 13 (`rm -rf <MIRANDA_DIR>/config && cp -rp ~/precutover-<ts>/miranda-config <MIRANDA_DIR>/config`, then `grep -rn 'mode: remote' <MIRANDA_DIR>/config/` prints nothing); then `systemctl --user start miranda`. No database copy-back is needed. (Its restart locks every key, as any local-mode restart does: everyone logs in once.)
 
 - [ ] **Step 1: Announce**
@@ -5409,8 +5955,10 @@ miranda-auth's shipped default is still 50 (`config/config.yaml.dist` and the de
 - [ ] **Step 7: Start miranda-auth, then keep a copy of its config off the server**
 
 ```bash
+since="$(date '+%Y-%m-%d %H:%M:%S')"
 systemctl --user start miranda-auth
-journalctl --user -u miranda-auth -n 30 --no-pager
+sleep 5
+journalctl --user -u miranda-auth --since "$since" --no-pager
 ```
 Expected: `miranda-auth ready … keys_lock_on_expiry=false`; no consistency-check error (a username in the databases missing from `users` is fatal: fix Step 6). Read every `WARN`.
 
@@ -5460,17 +6008,45 @@ storage:
 web_ui:
   cookie_secure: true        # production is behind TLS
 ```
-Remove every `password_hash:` line from Miranda's `users:` (Step 4 kept them). Leave the `webauthn:` section for now; remote mode ignores it, and Task 13b deletes it (and re-checks that no `password_hash` is left) once Part 2 is approved. Use absolute paths for `<MIRANDA_AUTH_DIR>` (`~` is not expanded in YAML). Check the two paths: `ls -l <MIRANDA_AUTH_DIR>/data/keyring.db <MIRANDA_AUTH_DIR>/data/webauthn.db` lists both (a typo would make the backup skip the file without a word; Miranda also warns at start-up, Step 10).
+Remove every `password_hash:` line from Miranda's `users:` (Step 4 kept them). Leave the `webauthn:` section for now; remote mode ignores it, and Task 13b deletes it (and re-checks that no `password_hash` is left) once Part 2 is approved. Use absolute paths for `<MIRANDA_AUTH_DIR>` (`~` is not expanded in YAML). Check the two paths: `ls -l <MIRANDA_AUTH_DIR>/data/keyring.db <MIRANDA_AUTH_DIR>/data/webauthn.db` lists both (a typo would make the backup skip the file without a word; Miranda also warns at start-up, Step 10). Then check which value is in effect (Miranda loads every `*.yaml` under `config/` in name order, a later file overriding an earlier one; with no line at all the defaults `./data/keyring.db` and `./data/webauthn.db` apply):
+```bash
+grep -rn -E '^[[:space:]]*(keyring|webauthn)_sqlite_path:' <MIRANDA_DIR>/config/
+```
+Expected: exactly the two lines above, both under `<MIRANDA_AUTH_DIR>/data/`. A path left at Miranda's own `./data/…` is the one mistake nothing else reports: those files exist (so no start-up warning) and the backup archives them (so `tar tzf` still counts 2), but they are the stale pre-cutover copies. Step 11 compares the archive with miranda-auth's live files to catch it.
 
 Do **not** start Miranda in local mode after Step 10: from then on miranda-auth's copies are the live ones and Miranda's own `data/*.db` are a stale copy. (Before Step 10, nothing has written to miranda-auth's copies: see "Abort before Step 10" above.)
 
 - [ ] **Step 10: Start Miranda**
 
 ```bash
+since="$(date '+%Y-%m-%d %H:%M:%S')"
 systemctl --user start miranda
-journalctl --user -u miranda -n 50 --no-pager | grep -i 'auth'
+sleep 10
+journalctl --user -u miranda --since "$since" --no-pager | grep -E 'auth|msg=fatal'
 ```
-Expected: `auth: using miranda-auth url=https://<AUTH_HOST>:8795`; **no** `unknown to the auth service`, `password_hash is ignored`, `could not list the auth service's users`, `session check failed` or `the database file this setting names does not exist` lines.
+Expected: one line containing `auth: using miranda-auth` (in full `level=INFO msg="auth: using miranda-auth" url=https://<AUTH_HOST>:8795 cert_pinned=false`, `cert_pinned=true` if Step 9 set `cert_sha256`); search for that text, not for the whole line. **None** of these may appear:
+- `msg=fatal`
+- `unknown to the auth service`
+- `password_hash is ignored`
+- `could not list the auth service's users`
+- `session check failed`
+- `the database file this setting names does not exist`
+- `the database file this setting names cannot be read`
+- `level=ERROR msg="authclient: miranda-auth refused Miranda's request` (a wrong client token, or the `miranda` client without `key_release`)
+
+What a failure looks like (all from the same `journalctl … --since "$since"`):
+
+| Cause | Miranda | Line |
+|---|---|---|
+| `MIRANDA_AUTH_CLIENT_TOKEN` missing or empty in `<MIRANDA_DIR>/.env` (Step 8) | exits at start-up | `level=ERROR msg=fatal error="main: auth.mode remote: environment variable MIRANDA_AUTH_CLIENT_TOKEN (auth.token_env) is empty"` |
+| `auth.ca_cert` names no file (Step 8's `install` skipped, a typo) | exits at start-up | `level=ERROR msg=fatal error="main: auth.ca_cert: open ./data/tls/miranda-auth-cert.pem: no such file or directory"` |
+| `auth.ca_cert` holds no PEM certificate | exits at start-up | `level=ERROR msg=fatal error="main: auth.mode remote: authclient: ca_cert holds no PEM certificate"` |
+| a PEM certificate that is not miranda-auth's current one (regenerated since Step 8), a wrong `cert_sha256`, or miranda-auth not running | starts | `level=WARN msg="auth: could not list the auth service's users; skipping the users check"`; every page answers `502`, the login page says the auth service is unavailable |
+| a wrong client token | starts | `level=ERROR msg="authclient: miranda-auth refused Miranda's request; …" … code=UNAUTHORIZED_CLIENT`, then the same users-check `WARN`; pages `502` |
+| the `miranda` client without `key_release` | starts | the same `ERROR` line with `code=FORBIDDEN` at the first key lookup or profile passkey call; encrypted tool calls fail |
+| a storage path that names no file, or one Miranda's user cannot read | starts | `level=WARN msg="auth: the database file this setting names does not exist, …"` or `… cannot be read, …` with `setting=storage.…_sqlite_path` |
+
+Fix the cause, then `systemctl --user restart miranda` and check again with a new `since`.
 
 - [ ] **Step 11: Smoke checks**
 
@@ -5483,15 +6059,35 @@ From a browser on `https://<MIRANDA_HOST>`:
 6. Profile: add a passkey (the PRF probe succeeds), then delete it.
 7. Log out and in again.
 8. Google Calendar (regression; it doesn't use miranda-auth).
-9. **Every origin in `allowed_origins`** (Step 6), one by one: open the login page from that origin and do a passkey login (begin and finish). A `403` / "origin not allowed" means that origin is missing from `clients.miranda.allowed_origins` (or from miranda-auth's `webauthn.rp_origins`): fix Step 6, restart miranda-auth (everyone logs in again), repeat.
+9. **Every origin in `allowed_origins`** (Step 6), one by one: open the login page from that origin and do a passkey login (begin and finish), then, logged in from that origin, Profile → add a passkey (and delete it again). An origin missing from `clients.miranda.allowed_origins` (or from miranda-auth's `webauthn.rp_origins`) is refused with `403`, and where that shows differs:
+   - **Login page:** only the generic "Не удалось войти по биометрии. Попробуйте пароль." (`login_biometric_error`), the same text as any failed passkey login. The reason is in the browser's DevTools (Network → `login/finish` → `403`, body `login failed: this passkey ceremony ran on an origin this client may not use`) and in Miranda's log: `journalctl --user -u miranda --since "-10 min" --no-pager | grep 'discoverable login failed'` (its `error=` names the origin refusal).
+   - **Profile → add a passkey:** "С этого адреса нельзя добавить ключ доступа." (`profile_passkey_origin_not_allowed`), the only screen that names it; the session stays logged in.
+
+   Fix Step 6, restart miranda-auth (everyone logs in again), repeat.
 
 Then on the host:
 ```bash
 journalctl --user -u miranda -u miranda-auth --since "-30 min" --no-pager | grep -c -e 'Bearer' -e 'session_token=' -e 'key_hex'
-cd <MIRANDA_DIR> && ./miranda backup          # one backup cycle now (uses backup.dir even if backup.enabled is false)
-tar tzf "$(ls -t <BACKUP_DIR>/miranda-*.tar.gz | head -1)" | grep -cE '(^|/)(keyring|webauthn)\.db$'
 ```
-Expected: `0`, then a finished backup run, then **`2`** (mandatory: the newest archive holds both `keyring.db` and `webauthn.db`, now taken from miranda-auth's files). Anything else means a storage path is wrong and the keyring is not backed up: fix Step 9 before going on. (`<BACKUP_DIR>` is Miranda's `backup.dir`.) The backup's `VACUUM INTO` opens miranda-auth's live databases read-write with `busy_timeout` 5000 ms; at these sizes it holds them for milliseconds, harmless to miranda-auth (decision D8).
+Expected: `0`.
+
+**The backup holds miranda-auth's live keyring (mandatory).** Run this while the passkey added in item 6 still exists (add it, run the block, then delete it): a new passkey changes both of miranda-auth's databases (a credential and a key slot), so its live files then differ from Miranda's stale pre-cutover copies in `<MIRANDA_DIR>/data/`, and the comparison below can tell which ones were archived. Nobody should log in while it runs (a passkey login updates `webauthn.db`).
+```bash
+cd <MIRANDA_DIR>
+grep -rn -E '^[[:space:]]*(keyring|webauthn)_sqlite_path:' config/      # the effective paths (Step 9)
+./miranda backup          # one backup cycle now (uses backup.dir even if backup.enabled is false)
+a="$(ls -t <BACKUP_DIR>/miranda-*.tar.gz | head -1)"; echo "$a"
+tar tzf "$a" | grep -cE '(^|/)(keyring|webauthn)\.db$'                   # must print 2
+t="$(mktemp -d)"; tar xzf "$a" -C "$t" --wildcards '*keyring.db' '*webauthn.db'
+for f in keyring webauthn; do
+  m="$(find "$t" -name "$f.db" | head -1)"
+  echo "$f archive: $(sqlite3 -readonly "$m" .dump | sha256sum | cut -c1-16)"
+  echo "$f live:    $(sqlite3 -readonly <MIRANDA_AUTH_DIR>/data/$f.db .dump | sha256sum | cut -c1-16)"
+  echo "$f stale:   $(sqlite3 -readonly <MIRANDA_DIR>/data/$f.db .dump | sha256sum | cut -c1-16)"
+done
+rm -rf "$t"
+```
+Expected: the two `_sqlite_path` lines under `<MIRANDA_AUTH_DIR>/data/`; a finished backup run; **`2`**; and for each database `archive` equal to `live` and different from `stale`. `2` with `archive` equal to `stale` means a path still names Miranda's own `./data/…` file (or no line set it): the archive holds the pre-cutover copies, not the keyring miranda-auth is changing; fix Step 9 and run the block again. Anything but `2` means a path names no file. (`<BACKUP_DIR>` is Miranda's `backup.dir`. The `.dump` text is compared, not the files' bytes: the backup writes a fresh `VACUUM INTO` copy.) The backup's `VACUUM INTO` opens miranda-auth's live databases read-write with `busy_timeout` 5000 ms; at these sizes it holds them for milliseconds, harmless to miranda-auth (decision D8).
 
 - [ ] **Step 12: What the restart did to unlocked keys**
 
@@ -5537,10 +6133,13 @@ Re-apply every difference except the cutover's own (`auth:`, the two `storage.*_
 
 Then start Miranda only and check, **before** disabling miranda-auth:
 ```bash
+since="$(date '+%Y-%m-%d %H:%M:%S')"
 systemctl --user start miranda
-journalctl --user -u miranda -n 50 --no-pager | grep -c 'auth: using miranda-auth'   # expect 0
+sleep 10
+journalctl --user -u miranda --since "$since" --no-pager | grep -c 'auth: using miranda-auth'   # expect 0
+journalctl --user -u miranda --since "$since" --no-pager | grep -c 'msg=fatal'                  # expect 0
 ```
-and a password login in the browser works. Only then: `systemctl --user disable miranda-auth` (it is already stopped; this keeps it from starting and diverging again).
+(`--since`, not `-n 50`: the remote-mode runs before the rollback logged that line too) and a password login in the browser works. Only then: `systemctl --user disable miranda-auth` (it is already stopped; this keeps it from starting and diverging again).
 
 **Point of no return and retention.** Until Part 2 is deployed (Task 18 Step 5) the rollback above works. After that, local mode exists only in the release tagged in Task 13a (rollback: Task 13a Step 3). Irreversible once done: deleting `~/precutover-<ts>` (the only local-mode config with the users' `password_hash` and `webauthn:`), deleting `<MIRANDA_DIR>/miranda.last-local-auth` or the `miranda-last-local-auth` tag, and Task 18 Step 7's removal of Miranda's stale `data/keyring.db`/`webauthn.db`. None of them happens before the owner signs off Part 2 in production (Task 18 Step 7).
 
@@ -5585,7 +6184,7 @@ Rollback after Part 2 (no config flip any more). The order matters: `scripts/dep
 2. Copy miranda-auth's current databases back into `<MIRANDA_DIR>/data/`: the whole block of Task 12 Step 13 from `ts2=…` through `echo "DATABASES OK"` (safety copy of Miranda's stale files and the current config into `~/before-rollback-<ts2>`, the `set -e` subshell with its missing-file stop, journal removal, `install -m 600`, `cmp` and `integrity_check`). Expected: `DATABASES OK`.
 3. Restore the config exactly: `rm -rf <MIRANDA_DIR>/config && cp -rp ~/precutover-<ts>/miranda-config <MIRANDA_DIR>/config`, then `grep -rn 'mode: remote' <MIRANDA_DIR>/config/` prints nothing. It brings back `auth.mode: local`, `password_hash`, `webauthn:` and Miranda's own storage paths; it **reverts** passwords changed since the cutover and drops later config edits: diff and re-apply as Task 12 Step 13 says (against `~/before-rollback-<ts2>/miranda-config`, and `~/pre-phase5-config-<ts3>` from Task 13b).
 4. Put the local-capable binary back. Primary: (local) `git switch --detach miranda-last-local-auth && ./scripts/deploy.sh` (it builds, installs, grants `cap_net_bind_service` with `setcap` and restarts Miranda, now with the restored config). Fallback without a build machine: `cp -p <MIRANDA_DIR>/miranda.last-local-auth <MIRANDA_DIR>/miranda && sudo -n setcap 'cap_net_bind_service=+ep' <MIRANDA_DIR>/miranda && systemctl --user start miranda` (`cp` drops the file capability, so `setcap` again, as `deploy.sh` does).
-5. Check before disabling miranda-auth: `journalctl --user -u miranda -n 50 --no-pager | grep -c 'auth: using miranda-auth'` prints `0`, no `auth.mode local was removed` line, and a password login works. Then `systemctl --user disable miranda-auth`.
+5. Check before disabling miranda-auth, reading only the run step 4 started (note `since="$(date '+%Y-%m-%d %H:%M:%S')"` just before step 4): `journalctl --user -u miranda --since "$since" --no-pager | grep -c 'auth: using miranda-auth'` prints `0`, no `auth.mode local was removed` and no `msg=fatal` line, and a password login works. Then `systemctl --user disable miranda-auth`.
 
 `config: auth.mode local was removed … redeploy the release tagged miranda-last-local-auth` in Miranda's journal means step 4 was skipped (the Part 2 binary is still running).
 
@@ -5613,17 +6212,21 @@ grep -rn -E 'password_hash|^webauthn:' <MIRANDA_DIR>/config/    # what is about 
 
 ```bash
 grep -rn -E 'password_hash|^webauthn:|^[[:space:]]+rp_(id|origins|display_name):' <MIRANDA_DIR>/config/    # expect no output
+since="$(date '+%Y-%m-%d %H:%M:%S')"
 systemctl --user restart miranda
-journalctl --user -u miranda -n 50 --no-pager | grep -i -e 'auth' -e fatal -e 'config:'
+sleep 10
+journalctl --user -u miranda --since "$since" --no-pager | grep -i -e 'auth' -e fatal -e 'config:'
 ```
-Expected: `auth: using miranda-auth url=https://<AUTH_HOST>:8795`; no `fatal`, no `config:` parse error, no `password_hash is ignored`, no `unknown to the auth service`, no `the database file this setting names does not exist`. A Miranda restart locks no key (R2), so a password login and an encrypted diary call from Telegram work right away (Task 12 Step 11, items 1 and 4).
+Expected: one line containing `auth: using miranda-auth`; none of Task 12 Step 10's "must not appear" lines, and no `config:` parse error. A Miranda restart locks no key (R2), so a password login and an encrypted diary call from Telegram work right away (Task 12 Step 11, items 1 and 4).
 
 If Miranda does not come back: `rm -rf <MIRANDA_DIR>/config && cp -rp ~/pre-phase5-config-<ts3> <MIRANDA_DIR>/config` and restart it; nothing else changed.
 
 - [ ] **Step 4: The backup still holds the keyring (mandatory)**
 
 ```bash
-cd <MIRANDA_DIR> && ./miranda backup
+cd <MIRANDA_DIR>
+grep -rn -E '^[[:space:]]*(keyring|webauthn)_sqlite_path:' config/    # both under <MIRANDA_AUTH_DIR>/data/
+./miranda backup
 tar tzf "$(ls -t <BACKUP_DIR>/miranda-*.tar.gz | head -1)" | grep -cE '(^|/)(keyring|webauthn)\.db$'    # must print 2
 ```
 
@@ -5878,7 +6481,7 @@ Assertions that change (all pinned the deleted stack's own rules; the new values
 diff --git a/internal/authclient/authtest/authtest.go b/internal/authclient/authtest/authtest.go
 --- a/internal/authclient/authtest/authtest.go
 +++ b/internal/authclient/authtest/authtest.go
-@@ -188,12 +188,18 @@ func (s *Server) Calls(method, path string) int {
+@@ -196,12 +196,18 @@ func (s *Server) Calls(method, path string) int {
  }
  
  // Create starts a session for username directly, without a login and
@@ -5920,7 +6523,7 @@ diff --git a/internal/authclient/authtest/binary.go b/internal/authclient/authte
  }
  
  // Binary is a running miranda-auth process with the "miranda" client
-@@ -214,7 +216,11 @@ func binaryConfigYAML(t testing.TB, cfg BinaryConfig, dir string, port int) stri
+@@ -215,7 +217,11 @@ func binaryConfigYAML(t testing.TB, cfg BinaryConfig, dir string, port int) stri
  	if cfg.RPID != "" {
  		fmt.Fprintf(&b, "webauthn: {enabled: true, rp_id: %q, rp_display_name: \"Miranda Test\", rp_origins: %s}\n", cfg.RPID, yamlList(cfg.RPOrigins))
  	}
@@ -7026,7 +7629,7 @@ Tests removed because they only tested the deleted local stack (the `authlocal` 
 | Removed | Tested | Covered now by |
 |---|---|---|
 | `webui_test.go`: `TestLoginFlow_UnlocksKeyringWithPassword`, `TestLoginFlow_KeyringFailureDoesNotBlockLogin`, `TestLogout_LocksKeyring` (+ `newTestHandlerWithKeyring`, `mustHash`) | `authlocal`'s keyring hooks | miranda-auth (Plan A); `TestRelay_Logout`, `TestMirandaAuth_PasswordLoginUnlocksTheKeyAndLogoutLocksIt`, `TestChar_PasswordLogin_UnlocksKey` |
-| `webauthn_test.go` (whole file, 18 tests + `fakeWebAuthnService`, `fakeKeyringService`): routes 404 when disabled; register begin/finish auth, shapes, nickname pass-through, 400 on failure; login begin/finish cookie, PRF unlock, keyring failure tolerated, missing `ceremonyId`, 401 on failure; list/delete scoping and base64url ids; orphaned slot removal; probe begin/finish, `NO_PRF` 422, ceremony error 400 | `authlocal` over fake `webauthn`/`keyring` services | `TestPasskeyRoutes_FollowInfoPerRequest`, `TestRelay_*` (every §5.2 row), `TestPasskeyLoginFinish_StatusPerCode`, `TestPasskeyCeremonies_OriginNotAllowedIs403`, `TestChar_Passkey*` and `TestMirandaAuth_PasskeyWithPRF` (real miranda-auth); ownership scoping and slot order are miranda-auth's (Plan A) |
+| `webauthn_test.go` (whole file, 19 tests + `fakeWebAuthnService`, `fakeKeyringService`): routes 404 when disabled; register begin/finish auth, shapes, nickname pass-through, 400 on failure; login begin/finish cookie, PRF unlock, keyring failure tolerated, missing `ceremonyId`, 401 on failure; list/delete scoping and base64url ids; orphaned slot removal; probe begin/finish, `NO_PRF` 422, ceremony error 400 | `authlocal` over fake `webauthn`/`keyring` services | `TestPasskeyRoutes_FollowInfoPerRequest`, `TestRelay_*` (every §5.2 row; base64url ids pinned with the `fb ff` id in `TestRelay_Probe` and `TestRelay_ListAndDelete`), `TestPasskeyLoginFinish_StatusPerCode`, `TestPasskeyCeremonies_OriginNotAllowedIs403`, `TestChar_Passkey*` and `TestMirandaAuth_PasskeyWithPRF` (real miranda-auth); ownership scoping and slot order are miranda-auth's (Plan A) |
 
 - [ ] **Step 1: Rewire and delete**
 
@@ -7046,7 +7649,7 @@ diff --git a/internal/agent_loop/agent_loop_keyring_test.go b/internal/agent_loo
 diff --git a/internal/authclient/authtest/authtest.go b/internal/authclient/authtest/authtest.go
 --- a/internal/authclient/authtest/authtest.go
 +++ b/internal/authclient/authtest/authtest.go
-@@ -204,6 +204,14 @@ func (s *Server) Create(username string) (string, error) {
+@@ -212,6 +212,14 @@ func (s *Server) Create(username string) (string, error) {
  	return s.createLocked(username, false), nil
  }
  
@@ -7385,7 +7988,7 @@ What goes and what stays, checked against every importer on `master` (`grep -rln
 | `storage.keyring_sqlite_path`, `storage.webauthn_sqlite_path` | `internal/backup` | **stay, re-documented**: they now point at miranda-auth's database files, which Miranda never opens but its backup snapshots (`VACUUM INTO`, safe while miranda-auth has them open). Without this, nothing would back up the keyring after the cutover (decision D8). |
 | `auth.mode` | `cmd/miranda` | **stays, remote only** (decision D9): default `remote`, `local` fails start-up with "auth.mode local was removed … redeploy the release tagged miranda-last-local-auth", anything else is rejected. `url` and `ca_cert` get loopback defaults. |
 
-Tests removed with the deleted packages (they tested only that code): every `_test.go` under `internal/authlocal/` (`authenticator_test.go`, `helpers_test.go`, `keys_test.go`, `passkeys_test.go`, `passwords_test.go`, `sessions_test.go`), `internal/session/session_test.go`, `internal/keyring/{cache,crypto,service,store}_test.go`, `internal/webauthn/{ceremony,service,store}_test.go`, `internal/oauth2/crypto_compat_test.go`; in `cmd/miranda/auth_wiring_test.go` `TestBuildAuth_LocalModeIsAuthlocal` and `TestWarnUnusedPasswordHashes`; in `internal/config/auth_config_test.go` `TestLoad_AuthLocalIgnoresRemoteFields` (replaced by `TestLoad_AuthLocalModeWasRemoved`).
+Tests removed with the deleted packages (they tested only that code): every `_test.go` under `internal/authlocal/` (`authenticator_test.go`, `helpers_test.go`, `keys_test.go`, `passkeys_test.go`, `passwords_test.go`, `sessions_test.go`), `internal/session/session_test.go`, `internal/keyring/{cache,crypto,service,store}_test.go`, `internal/webauthn/{ceremony,service,store}_test.go`, `internal/oauth2/crypto_compat_test.go`; in `cmd/miranda/auth_wiring_test.go` `TestBuildAuth_LocalModeIsAuthlocal` (with its nil-WebAuthn `Info` check from Task 8's review) and `TestWarnUnusedPasswordHashes`; in `internal/config/auth_config_test.go` `TestLoad_AuthLocalIgnoresRemoteFields` (replaced by `TestLoad_AuthLocalModeWasRemoved`).
 
 - [ ] **Step 1: Delete the packages**
 
@@ -7407,7 +8010,9 @@ git grep -c 'PasswordHash' -- '*_test.go' ':!cmd/miranda'   # expect no output
 
 - [ ] **Step 3: Config, wiring and comments**
 
-`warnMissingAuthDatabases` (Task 8) stays and loses its remote-mode check (there is no other mode); its test loses the local-mode half.
+`warnMissingAuthDatabases` (Task 8) stays, with both of its warnings ("does not exist", "cannot be read"), and loses its remote-mode check (there is no other mode); its doc comment loses "in remote mode", `TestWarnMissingAuthDatabases` loses its local-mode half and `TestWarnMissingAuthDatabases_UnreadableIsAWarn` its `cfg.Auth.Mode = config.AuthModeRemote` line (now the default).
+
+`internal/webui/auth.go` drops the comments that describe the local implementation, among them the end of `handleLoginSubmit`'s doc comment (Task 9: "ErrInternal from the backend included (the local implementation returns it only if crypto/rand fails …)" becomes "miranda-auth's INTERNAL (ErrInternal) included").
 
 ~~~diff
 diff --git a/cmd/miranda/auth_wiring.go b/cmd/miranda/auth_wiring.go
@@ -7553,7 +8158,7 @@ diff --git a/cmd/miranda/auth_wiring.go b/cmd/miranda/auth_wiring.go
  // checkAuthUsers logs a Warn for every users.yaml user the auth backend
  // doesn't know: they can't log in (extraction plan §3). Never fatal, and a
  // failed call is a Warn too, so Miranda starts while miranda-auth is down.
-@@ -162,34 +71,12 @@ func checkAuthUsers(ctx context.Context, authn auth.Authenticator, configured []
+@@ -162,35 +71,14 @@ func checkAuthUsers(ctx context.Context, authn auth.Authenticator, configured []
  	}
  }
  
@@ -7577,13 +8182,18 @@ diff --git a/cmd/miranda/auth_wiring.go b/cmd/miranda/auth_wiring.go
 -
 -// warnMissingAuthDatabases logs, in remote mode, each of
 -// storage.keyring_sqlite_path and storage.webauthn_sqlite_path that is set
--// but names no file. In remote mode they point at miranda-auth's
--// databases only so that Miranda's backup snapshots them (decision D8),
+-// but names no file or one Miranda cannot stat. In remote mode they point
+-// at miranda-auth's databases only so that Miranda's backup snapshots them
+-// (decision D8), and the backup skips a source it cannot stat without a
+-// word: a typo in the path, or a data directory Miranda's user may not
+-// read, would quietly stop backing up the keyring. Never fatal.
 +// warnMissingAuthDatabases logs each of storage.keyring_sqlite_path and
-+// storage.webauthn_sqlite_path that is set but names no file. They point
-+// at miranda-auth's databases only so that Miranda's backup snapshots them (decision D8),
- // and the backup skips a missing file without a word: a typo in the path
- // would quietly stop backing up the keyring. Never fatal.
++// storage.webauthn_sqlite_path that is set but names no file or one Miranda
++// cannot stat. They point at miranda-auth's databases only so that
++// Miranda's backup snapshots them (decision D8), and the backup skips a
++// source it cannot stat without a word: a typo in the path, or a data
++// directory Miranda's user may not read, would quietly stop backing up the
++// keyring. Never fatal.
  func warnMissingAuthDatabases(cfg config.Config, logger *slog.Logger) {
 -	if cfg.Auth.Mode != config.AuthModeRemote {
 -		return
@@ -7594,7 +8204,7 @@ diff --git a/cmd/miranda/auth_wiring.go b/cmd/miranda/auth_wiring.go
 diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
 --- a/cmd/miranda/auth_wiring_test.go
 +++ b/cmd/miranda/auth_wiring_test.go
-@@ -12,9 +12,7 @@ import (
+@@ -13,9 +13,7 @@ import (
  
  	"github.com/archer-developer/miranda/internal/authclient"
  	"github.com/archer-developer/miranda/internal/authclient/authtest"
@@ -7604,7 +8214,7 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
  )
  
  func bufferLogger() (*slog.Logger, *bytes.Buffer) {
-@@ -31,9 +29,9 @@ func remoteConfig(t *testing.T, s *authtest.Server) config.AuthConfig {
+@@ -32,9 +30,9 @@ func remoteConfig(t *testing.T, s *authtest.Server) config.AuthConfig {
  }
  
  // B-19: in remote mode all four interfaces are the one client.
@@ -7616,7 +8226,7 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
  	require.NoError(t, err)
  
  	client, ok := backend.authn.(*authclient.Client)
-@@ -45,10 +43,10 @@ func TestBuildRemoteAuth_OneClientForAllFour(t *testing.T) {
+@@ -46,10 +44,10 @@ func TestBuildRemoteAuth_OneClientForAllFour(t *testing.T) {
  
  // The wired Authenticator's logout is seen by the wired SessionValidator
  // at once, end to end through the fake service.
@@ -7629,7 +8239,7 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
  	require.NoError(t, err)
  
  	sess, err := backend.authn.LoginPassword(context.Background(), "alex", "pw")
-@@ -60,38 +58,23 @@ func TestBuildRemoteAuth_LogoutIsSeenByTheValidator(t *testing.T) {
+@@ -61,44 +59,23 @@ func TestBuildRemoteAuth_LogoutIsSeenByTheValidator(t *testing.T) {
  	require.Error(t, err)
  }
  
@@ -7662,6 +8272,12 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
 -	require.True(t, ok)
 -	_, ok = backend.keys.(*authlocal.KeyProvider)
 -	require.True(t, ok)
+-
+-	// Passkeys are off by default: the WebAuthn dependency must be a true
+-	// nil interface, not a nil *webauthn.Service, or Info reports them on.
+-	info, err := backend.authn.Info(context.Background())
+-	require.NoError(t, err)
+-	require.False(t, info.WebAuthnEnabled)
 -}
 -
  func TestCheckAuthUsers_WarnsForUsersTheServiceLacks(t *testing.T) {
@@ -7672,7 +8288,7 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
  	require.NoError(t, err)
  	logger, logs := bufferLogger()
  
-@@ -103,7 +86,7 @@ func TestCheckAuthUsers_WarnsForUsersTheServiceLacks(t *testing.T) {
+@@ -110,7 +87,7 @@ func TestCheckAuthUsers_WarnsForUsersTheServiceLacks(t *testing.T) {
  
  func TestCheckAuthUsers_OutageIsAWarnNotFatal(t *testing.T) {
  	s := authtest.New(t)
@@ -7681,7 +8297,7 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
  	require.NoError(t, err)
  	s.SetDown(true)
  	logger, logs := bufferLogger()
-@@ -114,19 +97,6 @@ func TestCheckAuthUsers_OutageIsAWarnNotFatal(t *testing.T) {
+@@ -121,19 +98,6 @@ func TestCheckAuthUsers_OutageIsAWarnNotFatal(t *testing.T) {
  	require.NotContains(t, logs.String(), "username=alex")
  }
  
@@ -7701,7 +8317,7 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
  func TestWarnMissingAuthDatabases(t *testing.T) {
  	dir := t.TempDir()
  	keyring := filepath.Join(dir, "keyring.db")
-@@ -137,10 +107,6 @@ func TestWarnMissingAuthDatabases(t *testing.T) {
+@@ -144,10 +108,6 @@ func TestWarnMissingAuthDatabases(t *testing.T) {
  
  	logger, logs := bufferLogger()
  	warnMissingAuthDatabases(cfg, logger)
@@ -7711,7 +8327,15 @@ diff --git a/cmd/miranda/auth_wiring_test.go b/cmd/miranda/auth_wiring_test.go
 -	warnMissingAuthDatabases(cfg, logger)
  	require.Contains(t, logs.String(), "level=WARN")
  	require.Contains(t, logs.String(), "setting=storage.webauthn_sqlite_path")
- 	require.NotContains(t, logs.String(), "storage.keyring_sqlite_path", "that file exists")
+ 	require.Contains(t, logs.String(), "does not exist")
+@@ -173,7 +133,6 @@ func TestWarnMissingAuthDatabases_UnreadableIsAWarn(t *testing.T) {
+ 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+ 
+ 	cfg := config.Default()
+-	cfg.Auth.Mode = config.AuthModeRemote
+ 	cfg.Storage.KeyringSQLitePath = keyring
+ 	cfg.Storage.WebAuthnSQLitePath = ""
+ 
 diff --git a/cmd/miranda/main.go b/cmd/miranda/main.go
 --- a/cmd/miranda/main.go
 +++ b/cmd/miranda/main.go
@@ -8586,7 +9210,19 @@ diff --git a/internal/webui/auth.go b/internal/webui/auth.go
  func (h *Handler) sessionCheckFailed(w http.ResponseWriter, err error) bool {
  	if errors.Is(err, auth.ErrInvalidSession) {
  		return false
-@@ -274,8 +274,7 @@ func parseRetryMinutes(v string) int {
+@@ -225,9 +225,8 @@ const (
+ // or oversized form, which never reaches the backend) with ?error=1, the
+ // wrong-password message; a RATE_LIMITED refusal with
+ // ?error=rate_limited&retry=N (minutes); every other failure with
+-// ?error=unavailable ("auth service unavailable"), ErrInternal from the
+-// backend included (the local implementation returns it only if
+-// crypto/rand fails, which in practice it doesn't).
++// ?error=unavailable ("auth service unavailable"), miranda-auth's
++// INTERNAL (ErrInternal) included.
+ func (h *Handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+ 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginFormBytes)
+ 	if err := r.ParseForm(); err != nil {
+@@ -295,8 +294,7 @@ func parseRetryMinutes(v string) int {
  // dropOrphanSession logs out a session the auth backend issued for a user
  // Miranda's registry doesn't know (a config mismatch; extraction plan
  // §5.2), so no session, and no unlocked key, is left behind that nothing
@@ -8596,7 +9232,7 @@ diff --git a/internal/webui/auth.go b/internal/webui/auth.go
  func (h *Handler) dropOrphanSession(ctx context.Context, sess auth.Session) {
  	h.logger.Warn("auth: login for a user missing from users.yaml, session dropped", "username", sess.User.Username)
  	if err := h.authn.Logout(ctx, sess.Token); err != nil {
-@@ -338,8 +337,8 @@ func cookieMaxAge(expiresAt time.Time) int {
+@@ -359,8 +357,8 @@ func cookieMaxAge(expiresAt time.Time) int {
  // logged out.
  func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
  	if cookie, err := r.Cookie(auth.CookieName); err == nil {
@@ -8701,7 +9337,7 @@ git commit -m "Remove the in-process auth implementation" -m "Co-Authored-By: Cl
 
 **Dependencies:** Task 17 (Steps 1–4). Step 5, the Part 2 deploy, also needs Task 13b (the owner's production-config cleanup) and checks it mechanically first.
 
-The README diff below also rewrites "Restoring from a backup" (review finding): after the cutover the archive's `keyring.db`/`webauthn.db` are miranda-auth's and are restored into `~/miranda-auth/data` with miranda-auth stopped (0600 files, 0700 directory, journals removed, then a restart that locks every key), and miranda-auth's own `config/config.yaml` and `.env` come from the owner's off-server copy (Task 12 Step 7), since the archive does not hold them.
+The README diff below also rewrites "Restoring from a backup" (review finding): after the cutover the archive's `keyring.db`/`webauthn.db` are miranda-auth's and are restored into `~/miranda-auth/data` with miranda-auth stopped (0600 files, 0700 directory, journals removed, then a restart that locks every key), and miranda-auth's own `config/config.yaml` and `.env` come from the owner's off-server copy (Task 12 Step 7), since the archive does not hold them. Its "Auth service" section also says that a session Miranda checked in the last 60 s keeps working during an outage, and names both of miranda-auth's login rate limits (the per-user one and `per_client_global_max`, 10 in this deployment) with the way out (passkey login; a miranda-auth restart); both points came from the final review of Part 1.
 
 - [ ] **Step 1: The ADR**
 
@@ -8825,7 +9461,7 @@ diff --git a/README.md b/README.md
  **Username is the canonical identity** — the same memory file and history
  rows are used whether someone talks to Miranda by logging into the web UI
  or by speaking through HA. `ha_user_id` bridges the two: HA sends its own
-@@ -507,47 +505,41 @@ find the right value).
+@@ -507,47 +505,46 @@ find the right value).
  
  ### Auth service (miranda-auth)
  
@@ -8866,11 +9502,16 @@ diff --git a/README.md b/README.md
 -user's key until they log in to the web UI again.
 +Every user in `users` must also exist in miranda-auth: start-up logs a
 +warning for any that doesn't. While miranda-auth is unreachable, nobody can
-+log in, pages answer `502` without logging anyone out, and encrypted tool
-+calls fail instead of running without the key. A miranda-auth restart locks
-+every user's key until they log in to the web UI again. Five wrong
-+passwords for one user lock that user's password login for 15 minutes
-+(miranda-auth's rate limit).
++log in, pages answer `502` without logging anyone out (a session Miranda
++checked in the last 60 seconds keeps working until that check expires), and
++encrypted tool calls fail instead of running without the key. A
++miranda-auth restart locks every user's key until they log in to the web UI
++again. Five wrong passwords for one user lock that user's password login
++for 15 minutes, and `login_rate_limit.per_client_global_max` failed
++password logins through Miranda (10 in this deployment), for any usernames,
++lock every password login until the oldest of them is 15 minutes old
++(miranda-auth's rate limits; a miranda-auth restart clears them). Passkey
++login is not limited.
  
  ### Passkey (WebAuthn) login
  
@@ -8896,7 +9537,7 @@ diff --git a/README.md b/README.md
  
  Register from the web UI's profile screen; the login page then leads with
  whichever method (password or passkey) last worked on that browser,
-@@ -558,8 +550,8 @@ tucking the other one behind a single click.
+@@ -558,8 +555,8 @@ tucking the other one behind a single click.
  Always-on per-user encryption for data handed to external MCP tools —
  today the [miranda-diary](https://github.com/archer-developer/miranda-diary)
  tool, but not tied to it specifically. Builds on passkey login above: a
@@ -8907,7 +9548,7 @@ diff --git a/README.md b/README.md
  as a fallback — never via the same hash your password is checked against.
  There's nothing to turn on for the keyring itself; what you do configure is
  which MCP servers are allowed to receive the key:
-@@ -881,18 +873,39 @@ in scope for this pass.
+@@ -881,18 +878,39 @@ in scope for this pass.
  ### Restoring from a backup
  
  ```bash
@@ -9129,15 +9770,18 @@ If the first prints anything, do Task 13b first; do not deploy. Then (local) `./
 
 - [ ] **Step 6: Post-deploy checks**
 
+Note `since="$(date '+%Y-%m-%d %H:%M:%S')"` just before the deploy (Step 5), then:
 ```bash
-journalctl --user -u miranda -n 50 --no-pager | grep -i -e 'auth' -e fatal
+journalctl --user -u miranda --since "$since" --no-pager | grep -i -e 'auth' -e fatal
 ```
-Expected: `auth: using miranda-auth`; no `auth.mode local was removed`, no `unknown to the auth service`, no `the database file this setting names does not exist`.
+Expected: one line containing `auth: using miranda-auth`; no `auth.mode local was removed`, and none of Task 12 Step 10's "must not appear" lines (`msg=fatal`, `unknown to the auth service`, `could not list the auth service's users`, `session check failed`, `the database file this setting names does not exist` / `cannot be read`, `authclient: miranda-auth refused Miranda's request`).
 
 The deploy restarted Miranda, **not** miranda-auth, so this time nobody has to log in again: an encrypted diary call from Telegram works right after the deploy, without a new web login (R2). Then repeat Task 12 Step 11, items 1, 2, 3, 6 and 9, and the mandatory backup check:
 
 ```bash
-cd <MIRANDA_DIR> && ./miranda backup
+cd <MIRANDA_DIR>
+grep -rn -E '^[[:space:]]*(keyring|webauthn)_sqlite_path:' config/    # both under <MIRANDA_AUTH_DIR>/data/
+./miranda backup
 tar tzf "$(ls -t <BACKUP_DIR>/miranda-*.tar.gz | head -1)" | grep -cE '(^|/)(keyring|webauthn)\.db$'    # must print 2
 ```
 
@@ -9192,18 +9836,18 @@ The owner's answers to the open questions of the first draft, numbered as those 
 
 | Contract | Tasks / tests |
 |---|---|
-| C-1 | T3/T4 (`var _ auth.X = (*Client)(nil)`), T3 `TestLogout_EvictsTheCachedSession`, `TestLogout_FailureStillEvicts`, `TestLogout_RacingIntrospectionIsNotCached` (+ mutation steps), T8 `TestBuildRemoteAuth_OneClientForAllFour`, `TestBuildRemoteAuth_LogoutIsSeenByTheValidator`, T9 `TestRelay_Logout` |
-| C-2 | T3 `TestNew_ValidatesOptions`, `TestTLS_UntrustedCertificateIsUnavailable`, `TestTLS_FingerprintPin`; T1 `TestLoad_AuthRejectsBadConfig` (plain http) |
-| C-3 | T3 `TestErrors_EveryCodeMapsToItsSentinel`, `TestErrors_MisconfigurationIsLoggedWithoutSecrets`, `TestErrors_RateLimitedCarriesRetryAfter`, `TestErrors_UnusableResponsesAreUnavailable`, `TestErrors_ConnectionRefusedIsUnavailable`, `TestErrors_TimeoutIsUnavailable` |
-| C-4 | T3 `TestValidate_IntrospectsOnceThenUsesTheCache`, `TestValidate_CacheExpiresAfterTheTTL`, `TestValidate_InactiveAndEmptyAreInvalidSession`, `TestValidate_OutageIsUnavailableButTheCacheStillAnswers`, `TestInfo_IsCachedAndFailuresAreNot`, `TestCache_ConcurrentUseIsSafe`, `TestLogout_RacingIntrospectionIsNotCached`; T4 `TestPasskeys_InvalidSessionEvictsTheCachedSession` (+ mutation), `TestGet_ReturnsTheUnlockedKeyOnEveryCall` |
-| C-5 | T3 `TestPasskeyLogin_RelayShapes`; T4 `Test*_RelayShape(s)`; T9 `TestRelay_*` (every §5.2 row, exact-body `JSONEq` assertions, mutation step); T10 `TestMirandaAuth_PasskeyWithPRF` (real service) |
+| C-1 | T3/T4 (`var _ auth.X = (*Client)(nil)`), T3 `TestLogout_EvictsTheCachedSession`, `TestLogout_FailureStillEvicts`, `TestLogout_EvictsBeforeTheCall`, `TestLogout_RacingIntrospectionIsNotCached` (+ mutation steps), T8 `TestBuildRemoteAuth_OneClientForAllFour`, `TestBuildRemoteAuth_LogoutIsSeenByTheValidator`, T9 `TestRelay_Logout` |
+| C-2 | T3 `TestNew_ValidatesOptions`, `TestTLS_UntrustedCertificateIsUnavailable`, `TestTLS_FingerprintPin`, `TestDo_RedirectIsNotFollowed` (+ mutation); T1 `TestLoad_AuthRejectsBadConfig` (plain http); T10 `TestMirandaAuth_CertificatePin` (the real certificate, + mutation) |
+| C-3 | T3 `TestErrors_EveryCodeMapsToItsSentinel`, `TestErrors_MisconfigurationIsLoggedWithoutSecrets`, `TestErrors_RateLimitedCarriesRetryAfter`, `TestErrors_UnusableResponsesAreUnavailable`, `TestErrors_ConnectionRefusedIsUnavailable`, `TestErrors_TimeoutIsUnavailable`, `TestErrors_EmptyMessageKeepsANonEmptyError`, `TestNew_NonPositiveTimeoutIsTheDefault` |
+| C-4 | T3 `TestValidate_IntrospectsOnceThenUsesTheCache`, `TestValidate_CacheExpiresAfterTheTTL`, `TestValidate_InactiveAndEmptyAreInvalidSession`, `TestValidate_OutageIsUnavailableButTheCacheStillAnswers`, `TestInfo_IsCachedAndFailuresAreNot`, `TestCache_ConcurrentUseIsSafe`, `TestLogout_RacingIntrospectionIsNotCached`; T4 `TestPasskeys_InvalidSessionEvictsTheCachedSession` (+ mutation), `TestGet_ReturnsTheUnlockedKeyOnEveryCall`, `TestGet_EscapesTheUsername`, `TestGet_EmptyUsernameIsLockedWithoutACall` (+ mutations); T10 `TestMirandaAuth_KeyLookupEscapesTheUsername` |
+| C-5 | T3 `TestPasskeyLogin_RelayShapes`; T4 `Test*_RelayShape(s)`; T9 `TestRelay_*` (every §5.2 row, exact-body `JSONEq` assertions, credential id `fb ff` so base64url and standard base64 differ, mutation steps); T10 `TestMirandaAuth_PasskeyWithPRF` (real service, + mutation) |
 | C-6 | T1 `TestDefault_AuthModeIsLocal`, `TestLoad_AuthRemote`, `TestLoad_AuthRejectsBadConfig`; T8 `TestBuildRemoteAuth_Errors`, `TestBuildAuth_LocalModeIsAuthlocal`; T11 smoke |
-| C-7 | T8 `TestCheckAuthUsers_WarnsForUsersTheServiceLacks`, `TestCheckAuthUsers_OutageIsAWarnNotFatal`, `TestWarnUnusedPasswordHashes`, `TestWarnMissingAuthDatabases`; T10 `TestMirandaAuth_UsersListsTheConfiguredUsers`; T11 smoke |
-| C-8 | T7 `TestPasswordLogin_RateLimitedRedirectsWithTheMinutes`, `TestPasswordLogin_OnlyInvalidCredentialsIsAWrongPassword`, `TestLoginPage_RateLimitedText`, `TestPasskeyLoginFinish_StatusPerCode`, `TestPasskeyEndpoints_WebAuthnDisabledSinceInfoWasAnswered`, `TestPasskeyCeremonies_OriginNotAllowedIs403`, `TestProbeBegin_UnknownCredentialIs404`, `TestDeleteCredential_LastKeySlotIs409`, `TestLastKeySlotMessage_IsTranslated`; T9 relay rows; T10 rate limit and origin against the real service |
-| C-9 | T5 `TestSessionCheckFailure_LogsTheErrorNeverTheToken`, `TestSessionCheck_InvalidSessionIsNotLogged`; T6 `TestAuthorize_SessionCheckFailureIsLoggedWithoutTheToken`; T3 `TestErrors_MisconfigurationIsLoggedWithoutSecrets`; T10 log checks on the real service; T11 smoke; T12 Step 11 |
+| C-7 | T8 `TestCheckAuthUsers_WarnsForUsersTheServiceLacks`, `TestCheckAuthUsers_OutageIsAWarnNotFatal`, `TestWarnUnusedPasswordHashes`, `TestWarnMissingAuthDatabases`, `TestWarnMissingAuthDatabases_UnreadableIsAWarn`; T10 `TestMirandaAuth_UsersListsTheConfiguredUsers`; T11 smoke |
+| C-8 | T7 `TestPasswordLogin_RateLimitedRedirectsWithTheMinutes`, `TestPasswordLogin_OnlyInvalidCredentialsIsAWrongPassword`, `TestLoginPage_RateLimitedText`, `TestPasskeyLoginFinish_StatusPerCode`, `TestPasskeyEndpoints_WebAuthnDisabledSinceInfoWasAnswered`, `TestPasskeyCeremonies_OriginNotAllowedIs403`, `TestProbeBegin_UnknownCredentialIs404`, `TestDeleteCredential_LastKeySlotIs409`, `TestLastKeySlotMessage_IsTranslated` (+ mutations M1–M5), the `auth-fetch.js` check script; T9 relay rows and `TestRelay_PasswordLogin_OversizedNeverReachesTheService`; T10 rate limit (with the page text) and origin (with the body) against the real service |
+| C-9 | T5 `TestSessionCheckFailure_LogsTheErrorNeverTheToken`, `TestSessionCheck_InvalidSessionIsNotLogged`; T6 `TestAuthorize_SessionCheckFailureIsLoggedWithoutTheToken`; T3 `TestErrors_MisconfigurationIsLoggedWithoutSecrets`; T10 `requireNoSecrets` on Miranda's and miranda-auth's logs; T11 smoke; T12 Step 11 |
 | C-10 | T5 `TestLoginPage_OutageShowsTheUnavailableBanner`, `TestLoginPage_DeadCookieIsAnOrdinaryLoginPage`, changed `TestSessionCheckFailure_Is502NeverALogout`; T10 `TestMirandaAuth_Outage` |
-| C-11 | T10 (seven `TestMirandaAuth_*`, `TestStartBinary_RetriesWhenThePortIsTaken`; the `check` target, its missing-sibling failure and a real `make check` exit 0, Step 2); stubbed outages in T3, T4, T8, T9 |
-| C-12 | T12 (Step 5 checked copy, Step 6: `allowed_origins` = Miranda's `rp_origins`, `per_client_global_max: 10` and the lockout note, Step 7 off-server copy of miranda-auth's config, Step 11 per-origin and archive checks, Step 13 exact rollback, point of no return) |
+| C-11 | T10 (nine `TestMirandaAuth_*`, `TestStartBinary_RetriesWhenThePortIsTaken`; the `check` target, its missing-sibling failure and a real `make check` exit 0, Step 2); stubbed outages in T3, T4, T8, T9 |
+| C-12 | T12 (Step 5 checked copy, Step 6: `allowed_origins` = Miranda's `rp_origins`, `per_client_global_max: 10` and the lockout note, Step 7 off-server copy of miranda-auth's config, Step 9 effective storage paths, Step 10 log of the current run and the failure → log line table, Step 11 per-origin checks with where a refusal shows, the archive compared with miranda-auth's live files, Step 13 exact rollback, point of no return) |
 | C-13 | header, T12 Step 14, Part 2 banner, T13a; T17 `TestLoad_AuthLocalModeWasRemoved` |
 | C-14 | T14 (`TestCrypto_CompatibleWithKeyring` before deletion), T17 (what-goes/what-stays table, `TestLoad_ConfigWithoutTheRemovedAuthKeys`, `TestLoad_LeftoverRemovedAuthKeysAreIgnored` + mutation, Step 5 grep), T18 Step 3 greps, T13b (production config), T18 Step 5 pre-deploy grep |
 | C-15 | T15 (changed-assertion table), T16 (removed-test table), T17 (removed with packages) |
@@ -9213,21 +9857,22 @@ The owner's answers to the open questions of the first draft, numbered as those 
 
 **Host details:** none. `grep -nE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|@[a-z0-9-]+\.' docs/plans/2026-12-11-miranda-auth-remote-client-plan.md` finds only loopback and test addresses (`127.0.0.1`), and the example domain `miranda.example.com` used by the tests.
 
-**Flake check:** the race tests in T3 hold a request at a fixed point with channels (no sleeps); the never-logged checks use strings that can't occur by accident (`Zq7-correct-horse-battery`, `secret-token-Zq7`, `cookie-secret-Zq7`); the expiry tests use a 1 s TTL and a 1.1 s wait with a 1-minute reaper (no race with the reaper); the cache-TTL tests move the client's clock instead of sleeping; ports for the real service come from the kernel (`127.0.0.1:0`), and a port another process took in between is retried on a new one (up to three starts, T10; checked with `-count=3` runs of three packages in parallel); the binary's readiness waits for its certificate and `/healthz` (20 s budget).
+**Flake check:** the race tests in T3 hold a request at a fixed point with channels (no sleeps), and `pause` releases it in `t.Cleanup` too, so a failed assertion leaves no goroutine blocked; the never-logged checks use strings that can't occur by accident (`Zq7-correct-horse-battery`, `secret-token-Zq7`, `cookie-secret-Zq7`); the expiry tests use a 1 s TTL and a 1.1 s wait with a 1-minute reaper (no race with the reaper); the cache-TTL tests move the client's clock instead of sleeping; ports for the real service come from the kernel (`127.0.0.1:0`), and a port another process took in between is retried on a new one (up to three starts, T10; checked with `-count=3` runs of three packages in parallel); the binary's readiness waits for its certificate and `/healthz` (20 s budget). One pre-existing flake is not this plan's: `internal/oauth2`'s `TestService_StartRefresher_RefreshesDueTokens` waits 1 s for a background refresh and failed twice under the full parallel `go test ./... -race` load of the replay (at T1 and at T16, neither of which touches `internal/oauth2`); re-run alone it passes, at those commits and on `master` `f831f67`.
 
 **Type consistency, checked across tasks:**
-- `authclient.{Client, Options, New, DefaultTimeout, SessionCacheTTL, InfoCacheTTL}`; unexported `do`, `responseError`, `retryAfter`, `pinnedTLS`, `configCodes`, `sessionCache{get,put,putIfCurrent,putLocked,current,evict}`, `doSession`, `infoCache`, `withoutField`, `tokenRequest`, `credentialRequest`, `optionsResponse`, `loginResponse`, `userJSON`, `keySize`;
+- `authclient.{Client, Options, New, DefaultTimeout, SessionCacheTTL, InfoCacheTTL}`; unexported `do`, `responseError`, `retryAfter`, `pinnedTLS`, `configCodes`, `sessionCache{get,put,putIfCurrent,putLocked,current,evict}`, `doSession`, `infoCache`, `withoutField`, `tokenRequest`, `credentialRequest`, `optionsResponse`, `loginResponse`, `userJSON`, `keySize`; test-only `pause(t, c, path, before)` → `*pausing{arrived, unblock}` (T3), `recording`/`record` (T4);
 - `authtest.{Server (URL, CertPEM, Token), New, Request, Response, AddUser, SetWebAuthn, SetSessionTTL, SetPasskeyUser, Respond, SetDown, Requests, Calls, Create, Live (T16), Expire, KeyUnlocked, Key, BinaryEnv, BinaryUser, BinaryConfig (SessionTTL from T15), Binary, StartBinary, Stop, Logs}`, unexported `startBinary`, `startAttempts`, `errPortTaken`, `pickPort` (T10);
 - `config.{AuthConfig, AuthModeLocal (T1–T16), AuthModeRemote}`, `validateAuth`; test-only `loadYAML`, `loadDir`, `strippedUsersYAML` (T17);
 - `cmd/miranda`: `authBackend`, `buildAuth`, `buildRemoteAuth`/`buildLocalAuth` (T8–T16; T17 folds them into `buildAuth(cfg.Auth, getenv, logger)`), `checkAuthUsers`, `warnUnusedPasswordHashes` (T8–T16), `warnMissingAuthDatabases` (T8; its remote-mode check is dropped in T17);
-- `webui`: `(*Handler).sessionCheckFailed`, `passkeyLoginStatus`, `retryMinutes`, `parseRetryMinutes`, `maxRetryMinutes`, `loginPageData.{RateLimited, RateLimitedText}`; test-only `bannerUnavailable`, `bannerWrongPassword`, `withLogs`, `liveStub`, `relayStack`, `charStack{handler, bin, client}` (T15), `newTestAuth`, `newHandlerWith(…, *authtest.Server, …)` (T16);
+- `webui`: `(*Handler).sessionCheckFailed`, `passkeyLoginStatus`, `retryMinutes`, `parseRetryMinutes`, `maxRetryMinutes`, `loginPageData.{RateLimited, RateLimitedText}`, `maxLoginFormBytes`, `maxLoginUsernameBytes`, `maxLoginPasswordBytes` (T9); `auth-fetch.js` `requestPath`, `meansSessionExpired` (T7); test-only `bannerUnavailable`, `bannerWrongPassword`, `withLogs`, `liveStub`, `relayStack`, `charStack{handler, bin, client}` (T15), `newTestAuth`, `newHandlerWith(…, *authtest.Server, …)` (T16);
 - `httpapi`: `(*Server).writeAuthError`; test-only `newAuthServer`, `sessionsOf` (T15);
 - `oauth2`: `wrap`, `unwrap`, `newGCM` (T14);
-- i18n keys `login_rate_limited` (`{minutes}`), `profile_passkey_last_slot`.
+- `test/integration`: `authStack{logs, bin, client, server, provider, diary}`, `lockedBuffer`, `(*authStack).requireNoSecrets` (T10);
+- i18n keys `login_rate_limited` (`{minutes}`), `profile_passkey_last_slot`, `profile_passkey_origin_not_allowed` (T7).
 
 **Ordering:** config and the fake first (T1, T2), the client bottom-up (T3, T4), the web UI and httpapi changes on stubs (T5–T7, independent of the client), then wiring (T8), relay tests over the real client (T9), the real service (T10), docs (T11), the owner's cutover (T12), the gate. Part 2: the rollback anchor first (T13a), the owner's production-config cleanup (T13b, before T18's deploy), the one live use of `internal/keyring` moved (T14), tests moved off the local stack (T15, T16) **before** anything is deleted (T17), docs last (T18).
 
-**Hygiene:** no `go.mod`/`go.sum` change in Part 1; in Part 2 only the go-webauthn lines (and the indirect modules only it needed) leave `go.mod`/`go.sum`, nothing is added or bumped; deferred closes use `defer func() { _ = x.Close() }()`; `bodyclose` is satisfied (`//nolint:bodyclose` only where the WebSocket dial's response is closed later, as in the existing tests); every commit was gofmt/goimports-clean and lint-clean in the scratch run.
+**Hygiene:** `errors.AsType` (Go 1.26) where an error's type is read (`handleLoginSubmit`); no `go.mod`/`go.sum` change in Part 1; in Part 2 only the go-webauthn lines (and the indirect modules only it needed) leave `go.mod`/`go.sum`, nothing is added or bumped; deferred closes use `defer func() { _ = x.Close() }()`; `bodyclose` is satisfied (`//nolint:bodyclose` only where the WebSocket dial's response is closed later, as in the existing tests); every commit was gofmt/goimports-clean and lint-clean in the scratch run.
 
 **Size:** 18 tasks, Task 13 in two parts (Tasks 12 and 13b are the owner's alone), under the ~25 limit. The largest are T17 (~4,800 deleted lines, ~200 changed) and T15 (~250 changed lines in tests).
 
@@ -9251,3 +9896,17 @@ Accepted, not changed:
 - **authtest keeps the credential a raw JSON value**, as miranda-auth does, instead of decoding it strictly: the relay tests' exact-body assertions catch a forgotten sibling field (T9 mutation).
 - **`GET /v1/keys` evicts nothing on errors**: it carries no session token.
 - Owner decisions 1–8 are unchanged.
+
+2026-12-12: **Part 1 executed** (Tasks 1–11) on Miranda's branch `auth-remote-client`: 19 commits on `master` `f831f67`, tip `b468ab2`, one implementer per task followed by a spec review and a code-quality review, then a final review of the whole branch: **verdict READY**. This revision makes Tasks 1–11 match that branch (each task now shows its end state: the task's commit plus its follow-ups) and re-verifies Part 2 on top of it. The follow-ups, by task:
+- **T2** `2abdf83`: authtest rejects trailing data after the body (as miranda-auth's `decodeJSON`); the token test covers a missing header and a lower-case `bearer`; the package doc lists the further deliberate differences from the real service.
+- **T3** `a417f18` (and `TestLogout_EvictsBeforeTheCall` in `68912cd`): the client never follows a redirect; an empty error message still gives a non-empty error; a negative `Timeout` is the default; the test helper became `pause(t, c, …)` with `unblock` released in `t.Cleanup`. **Plan text corrected:** Step 5's first mutation fails only `TestLogout_EvictsBeforeTheCall` (the `defer` evict keeps the other two passing); the plan had predicted two other tests.
+- **T4** `65a8da9`: `TestGet_EscapesTheUsername` could not fail (authtest records the decoded path); it now checks the path on the wire with `a/b c?d`; `Get("")` is `ErrKeyLocked` without a request. Mutation steps added.
+- **T7** `a6c17dc`: a passkey `403` no longer logs the profile screen out (`auth-fetch.js`), `registerPasskey` carries `.status`, `profile.js` shows the new `profile_passkey_origin_not_allowed`; `handleLoginSubmit`'s stale doc comment fixed. `errors.AsType` in place of `errors.As` (the implementer's choice, kept). **Plan text corrected:** the five mutations M1–M5 that the review ran are now Step 5 (the plan had none).
+- **T8** `6cecd14`: the local-mode test checks that `Info` reports passkeys off (true nil interface); `warnMissingAuthDatabases` warns on any `stat` error ("cannot be read"), not only a missing file.
+- **T9** `df27f4d`: credential ids `fb ff` (`-_8` vs `+/8=`), so a standard-base64 mistake fails; the introspect body is asserted. Mutation steps added.
+- **T10** `2914259`: `MIRANDA_AUTH_SRC` quoted in the recipe; `healthy` closes idle connections; the client token checked in miranda-auth's log; the rate-limit page text, the `403` body and the outage page asserted. `TestMirandaAuth_KeyLookupEscapesTheUsername` (from the T4 review) is in `41cd795`. **Plan text corrected:** eight, then nine, `TestMirandaAuth_*` tests (was seven); the recipe's `exit 1` is make's exit status 2; mutation steps added.
+- **Final review** `b468ab2`: the login length caps in `handleLoginSubmit` with `TestRelay_PasswordLogin_OversizedNeverReachesTheService` (folded into T9), Miranda's own log searched for secrets and `TestMirandaAuth_CertificatePin` (folded into T10), `handleLoginSubmit`'s doc comment on `ErrInternal`. Its runbook findings are in Task 12: Step 10 greps for `auth: using miranda-auth` (slog's text format), reads only the current run (`--since`, not `-n 50`; also Step 13, Tasks 13a, 13b and 18), lists the "cannot be read" warning and the `authclient: miranda-auth refused Miranda's request` error among the lines that must not appear, and has a failure → log line table; Step 11 says where an origin refusal shows (the login page has only its generic text); Steps 9 and 11 check the effective storage paths and compare the archived databases with miranda-auth's live files (a path never repointed archives Miranda's stale copies, which neither the start-up warning nor `tar tzf` notices). The README note that a session checked in the last 60 s keeps working during an outage went into Task 18's README change (Part 1's README is as executed).
+
+Part 2 on the executed Part 1: T14–T18 were re-applied in order. One conflict: T17 with T8's follow-up in `cmd/miranda/auth_wiring.go` and its test (kept both warnings, dropped the remote-mode check and the local-mode test as before, and the now redundant `cfg.Auth.Mode = config.AuthModeRemote` in `TestWarnMissingAuthDatabases_UnreadableIsAWarn`). One contradiction found and fixed in T17: `handleLoginSubmit`'s doc comment from `b468ab2` described the local implementation's `ErrInternal`. Task 16's table counts 19 tests in `webauthn_test.go` (it said 18) and names the `fb ff` relay tests for the base64url ids. No other Part 2 assertion list changed: Part 1's follow-ups touched none of the characterization, `webui_test.go` or `notifications_test.go` tests that Tasks 15 and 16 move.
+
+Accepted in Part 1's reviews, not changed: the cache's generation counter is shared by all tokens (a junk cookie costs an extra introspection, nothing more); authtest's `GET /v1/keys/a/b` prefix match (documented; the real binary covers it); no process group or parent-death signal for the miranda-auth child (a `go test` timeout panic can leave one running); `authtest.SetSessionTTL` unused until Task 15; the client token is inherited by Miranda's child processes like its other `.env` secrets. Owner decisions 1–8 are unchanged.
