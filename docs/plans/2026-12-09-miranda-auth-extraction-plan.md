@@ -77,6 +77,8 @@ webauthn:
   rp_origins: ["https://<MIRANDA_HOST>", "https://baby.<MIRANDA_HOST>"]
 session_ttl: 720h
 session_reaper_interval: 1m
+keys:
+  lock_on_expiry: false                   # production; code default true (see §4.3)
 login_rate_limit: { max_failures: 5, window: 15m, per_client_global_max: 50 }
 clients:
   - id: miranda
@@ -104,6 +106,8 @@ storage:
 - no users, a user without `password_hash`, or a duplicate username.
 
 At startup an empty client token, or two clients with the same token value, is fatal.
+
+**`keys.lock_on_expiry`.** When true (the built-in default), session expiry locks the key and `/v1/keys` requires a live key-bearing session (the strict §4.3 rule). When false (production), expiry never locks the key and `/v1/keys` needs only an unlocked key, so voice, Telegram, HA and scheduled jobs keep key access until logout or a restart, as today. Logout locks after the user's last live key-bearing session in both modes.
 
 **`storage.require_existing`.** When true (production), startup fails if either database file is missing, instead of creating an empty one. An empty `keyring.db` would make the next login mint a new master key, and everything encrypted under the old key would be lost. The default is false (tests and local runs).
 
@@ -147,15 +151,17 @@ Rules for every endpoint:
 
 > A user's master key is unlocked **if and only if** that user has at least one active `key_bearing` session.
 
+That is the strict rule, `keys.lock_on_expiry: true` (the built-in default). Production runs `keys.lock_on_expiry: false` (§4.1). There the key stays unlocked from login until an explicit logout ends the user's last live `key_bearing` session, or until a restart: expiry never locks it and `/v1/keys` needs no live session.
+
 - **Created:** by a password or PRF login from a `key_release` client that leaves the key in the cache.
 - **Ended:** by any of the following, after which the key is locked if no `key_bearing` session remains for that user:
   - explicit logout;
-  - TTL expiry, enforced by a reaper every `session_reaper_interval` (and `/v1/keys` refuses an expired session's key even before the reaper runs);
+  - TTL expiry, enforced by a reaper every `session_reaper_interval` (and `/v1/keys` refuses an expired session's key even before the reaper runs), only with `keys.lock_on_expiry: true`;
   - a process restart, which clears everything.
 - **Never affected by terminal sessions.**
 - **Atomic per user.** The session store runs the keyring calls itself under a per-username lock: unlock-and-create, destroy-and-lock, and reap-and-lock can't interleave for the same user. The lock is per user, not global, so one user's Argon2id unlock never delays another user's login.
 
-This matches today's behaviour (`webui/auth.go:176-179` locks on the last logout) and closes today's gap where an expired session never locked the key.
+This differs from today's behaviour. Today any explicit logout locks the user's key (`webui/auth.go:176-179`), even while another session of that user is still live, and expiry never locks it. Under this rule only the end of the user's last `key_bearing` session locks the key. With `keys.lock_on_expiry: true` expiry locks it too; with the production `false` expiry never locks it, as today. So in production the only difference from today is that logout locks only when it ends the user's last live `key_bearing` session.
 
 Tests (Plan A):
 - `TestKeyLockInvariant_UnderConcurrentLoginLogout` (with `-race`)
