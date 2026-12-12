@@ -26,9 +26,11 @@ import (
 
 	"gopkg.in/natefinch/lumberjack.v2"
 
+	"github.com/archer-developer/miranda-baby-terminal/internal/authclient"
 	"github.com/archer-developer/miranda-baby-terminal/internal/config"
 	"github.com/archer-developer/miranda-baby-terminal/internal/envfile"
 	"github.com/archer-developer/miranda-baby-terminal/internal/httpserver"
+	"github.com/archer-developer/miranda-baby-terminal/internal/mcpclient"
 )
 
 const (
@@ -113,19 +115,39 @@ func configFilePaths(cfgDir string, logger *slog.Logger) ([]string, error) {
 func run(cfg config.Config, logger *slog.Logger) error {
 	// Both upstreams authenticate with static tokens named by config; an
 	// empty token must fail closed at startup, never at the first request.
-	for _, envName := range []string{cfg.Auth.TokenEnv, cfg.MedicalCard.TokenEnv} {
-		if os.Getenv(envName) == "" {
-			return fmt.Errorf("main: environment variable %s is not set — refusing to start without an upstream token", envName)
-		}
+	authToken := os.Getenv(cfg.Auth.TokenEnv)
+	if authToken == "" {
+		return fmt.Errorf("main: environment variable %s is not set — refusing to start without an upstream token", cfg.Auth.TokenEnv)
+	}
+	cardToken := os.Getenv(cfg.MedicalCard.TokenEnv)
+	if cardToken == "" {
+		return fmt.Errorf("main: environment variable %s is not set — refusing to start without an upstream token", cfg.MedicalCard.TokenEnv)
 	}
 
-	// TODO(spec §3.2): construct internal/authclient and internal/mcpclient
-	// here and pass them into httpserver.New as the route tree grows.
+	auth, err := authclient.New(authclient.Config{
+		URL:      cfg.Auth.URL,
+		Token:    authToken,
+		CACert:   cfg.Auth.CACert,
+		CacheTTL: cfg.Auth.IntrospectCacheTTL,
+	}, logger)
+	if err != nil {
+		return err
+	}
+	card, err := mcpclient.New(mcpclient.Config{
+		URL:     cfg.MedicalCard.URL,
+		Token:   cardToken,
+		CACert:  cfg.MedicalCard.CACert,
+		Timeout: cfg.MedicalCard.Timeout,
+	}, logger)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = card.Close() }()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	handler := httpserver.New(logger)
+	handler := httpserver.New(cfg, auth, card, logger)
 	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: handler}
 
 	logger.Info("baby-terminal ready", "addr", cfg.HTTPAddr, "public_origin", cfg.PublicOrigin)
