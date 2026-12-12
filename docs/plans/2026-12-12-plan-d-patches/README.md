@@ -13,9 +13,10 @@ gate green on the commit: gofmt/goimports, golangci-lint, `go test -race`,
 were re-verified on the real checkout, `master` was fast-forwarded to
 `8d7d52b` and pushed to origin. See the plan's Execution record. The code
 was deployed to the live host the same day (Task 8 Steps 1–2: backup,
-deploy with config unchanged, `callers=[default]`). Pending: the owner's
-live-model check (Step 3) and the terminal's token registration (Step 4,
-deferred until the terminal is about to be deployed).
+deploy with config unchanged, `callers=[default]`), and the owner's
+live-model check (Step 3) passed: one `log_feeding` + one `finish_feeding`
+on the same row, no duplicate. Pending: the terminal's token registration
+(Step 4, deferred until the terminal is about to be deployed).
 
 Base: `miranda-medical-card` `master` at `8905b20` ("ADR 013: record Miranda's
 tool choice on production").
