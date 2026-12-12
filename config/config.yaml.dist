@@ -1,0 +1,72 @@
+# miranda-baby-terminal configuration template.
+#
+# This .dist file documents every available field with its built-in default
+# (see internal/config.Default()) and is checked into git; it is never
+# loaded directly. To configure a real deployment, copy it to
+# config/config.yaml (or split it into several config/*.yaml files) and edit
+# only what needs to differ — every config/*.yaml file is gitignored except
+# this one. Full merge semantics: see internal/config's package doc comment.
+#
+# Secrets themselves never go in a config file, this one included — only the
+# *name* of an environment variable to read them from at startup (fields
+# ending in _env). See .env.example.
+
+# Address the HTTP server listens on. Production: loopback behind the host's
+# Nginx reverse proxy (https://baby.<MIRANDA_HOST> -> this port).
+http_addr: "127.0.0.1:8796"
+
+tls:
+  # true for a direct HTTPS deployment with a self-signed certificate
+  # (internal/tlscert pattern); false in production behind Nginx, which
+  # terminates TLS — as Miranda does.
+  enabled: true
+  cert_dir: "data/tls"
+
+# Required, https. The public origin this app is served at, e.g.
+# "https://baby.<MIRANDA_HOST>". Must be a subdomain of Miranda's WebAuthn
+# rp_id so existing passkeys work unchanged (spec D2).
+public_origin: ""
+
+auth:
+  # miranda-auth base URL. The terminal is client `baby-terminal` with
+  # key_release: false: logins verify credentials only, never unlock keys.
+  url: "https://127.0.0.1:8795"
+  # Name of the env var holding this client's static bearer token.
+  token_env: "MIRANDA_AUTH_CLIENT_TOKEN_BABY_TERMINAL"
+  # PEM file to trust for miranda-auth's self-signed certificate. Empty
+  # means the system roots (a publicly trusted certificate).
+  ca_cert: ""
+  # Positive introspection cache TTL; failures are never cached.
+  introspect_cache_ttl: 60s
+
+medical_card:
+  # miranda-medical-card MCP endpoint (Streamable HTTP).
+  url: "https://127.0.0.1:8791/mcp"
+  # Name of the env var holding the terminal's own MCP token, registered in
+  # the card's auth.tokens[] with the spec §3.4 allowed_tools list.
+  token_env: "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL"
+  # PEM file to trust for the card's self-signed certificate.
+  ca_cert: ""
+  # Per-call timeout; a timeout maps to 502 UPSTREAM_UNAVAILABLE.
+  timeout: 10s
+
+# Required, non-empty. The children this terminal shows; each id is the
+# medical card's user id for that child (sent as subjectId), and each
+# timezone must equal the card's users[].timezone for that child. Access is
+# the card's job: children the logged-in user cannot read are omitted after
+# the access probe (spec §5.1). Example shape:
+children: []
+#  - id: "kid"
+#    display_name: "Малыш"
+#    birth_date: "2026-01-01"
+#    timezone: "Europe/Minsk"
+
+logging:
+  # One of "debug", "info", "warn", "error".
+  level: "info"
+  # Directory for miranda-baby-terminal.log (stdout always gets a copy).
+  dir: "logs"
+  # Rotation: max file size in MB and number of old files to keep.
+  # 0 means no rotation (a plain append-only file).
+  max_size_mb: 0
+  max_backups: 0

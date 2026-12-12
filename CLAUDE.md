@@ -1,0 +1,109 @@
+# miranda-baby-terminal — project notes for AI agents
+
+A phone-first PWA + Go backend (BFF) for parents to log feedings, diaper
+changes and sleep with one tap, even at night, and to see the child's day
+and medical card. Part of the Miranda family; the product requirements are
+`docs/prd/index.md` and the binding contract is
+`docs/specs/2026-12-09-baby-terminal-spec.md` (65 acceptance items, S-*).
+Family-wide rules: the workspace `STANDARDS.md` (synced copy in this repo)
+and `miranda-service-skeleton`'s CLAUDE.md.
+
+**Current state:** bootstrap increment — config (§9), logging (§5.8),
+`/healthz`. The route tree (§3.2), `internal/authclient`, `internal/mcpclient`,
+the day/state logic and the PWA land incrementally against the spec.
+
+## Conventions
+
+Follow the workspace STANDARDS.md and the skeleton's Conventions (comments
+carry reasoning; no Docker/CGO; config defaults + partial merge + validate();
+secrets only via `*_env`; error wrapping `<package/function>: <what>: %w`;
+plain net/http + ServeMux; manual wiring in main.go; testify only;
+`make check` before every commit). Terminal-specific:
+
+- **No LLM, ever (C9).** No miranda-llm or LLM SDK in the module graph; a
+  `go list -deps` test pins this (S-23). Only the spec §3.4 medical-card
+  tools are called, enforced client-side before any network call (S-22) and
+  server-side by the card's per-token allowlist.
+- **No domain storage (C3).** No database file. Backend memory holds only
+  the introspection cache (≤60 s) and the MCP session; the browser stores
+  only the §4.1 preference keys. The service worker is network-only.
+- **Identity is the backend's job (§5.1).** `userId` is always the
+  miranda-auth-verified username; `subjectId` always a configured child.
+  The browser can only pick a configured child. Access decisions belong to
+  the medical card (`shared_with`/`writable_with`); the terminal omits
+  unreadable children after the access probe and never reveals existence.
+- **Verify-only auth client.** The terminal is miranda-auth client
+  `baby-terminal` with `key_release: false`: logins verify credentials,
+  never unlock keys; the PWA never requests the WebAuthn PRF extension.
+  See miranda-auth ADR 001–003 and miranda ADR 001/015.
+- **Secrets never logged** (§5.8): passwords, cookies, session tokens,
+  bearer tokens, WebAuthn bodies — wrapped in a redacting type at decode.
+- **UI on the shared design system.** The workspace `design-system/`
+  (tokens, components, copy rules) is canonical; the terminal is friendlier
+  and rounder but never forks tokens. Strings in en/be/ru (§7.8).
+
+## Architecture
+
+```
+Browser PWA ──HTTPS, cookie──▶ this backend ──HTTPS, client token──▶ miranda-auth
+                                   │
+                                   └──HTTPS, terminal token, MCP──▶ miranda-medical-card
+```
+
+- `cmd/miranda-baby-terminal` — the only wiring point (skeleton order).
+- `internal/config` — spec §9 tree; `public_origin` and `children[]` are
+  required deployment facts with no safe default.
+- `internal/envfile` — copied from the skeleton as-is.
+- `internal/httpserver` — browser-facing routes (§3.2), session middleware,
+  child selection, the spec's error mapping (USER_NOT_FOUND → 403 NO_ACCESS;
+  INVALID_* on state routes → 409 STATE_CONFLICT with details.cause;
+  upstream down → 502; auth down → 502 AUTH_UNAVAILABLE, never 401).
+- `internal/authclient` (next) — miranda-auth relay: password/passkey login,
+  introspect with ≤60 s cache + logout eviction, pinned TLS.
+- `internal/mcpclient` (next) — go-sdk StreamableClientTransport, the §3.4
+  allowlist, typed StructuredContent decoding, 10 s per-call timeout.
+- `internal/state`, `internal/days` (next) — open-entity definitions (§4.4)
+  and deterministic DayStats (§5.4, ported from the card's ask providers).
+- `static/`, templates (next) — the PWA: hash router, bottom tab bar, sheets,
+  undo toasts, i18n; Tailwind v4 standalone CLI via `make css` (no Node).
+
+## Testing
+
+```bash
+make test    # go test ./... -race
+make check   # fmt + lint + test — run before every commit
+```
+
+testify only; one short test per scenario; table tests for flat
+enumerations (validate() rejections). Upstream clients are tested against
+in-memory fakes of the miranda-auth HTTP contract and the card's MCP tools
+(the spec's S-26 cross-device flow is a fake-card test). No mocking
+framework.
+
+## Deploying
+
+Production: `http_addr: 127.0.0.1:8796`, `tls.enabled: false`, behind the
+host's Nginx at `https://baby.<MIRANDA_HOST>` (a subdomain of Miranda's
+rp_id, so existing passkeys work). `scripts/deploy.sh` (skeleton pattern,
+lands with the frontend increment) requires `MIRANDA_DEPLOY_HOST` and never
+touches host-side config/.env/data/logs. First deploy: register client
+`baby-terminal` in miranda-auth and the terminal token in the card's
+`auth.tokens[]` (deferred until deploy — Plan D Task 8 Step 4); check every
+parent's auth username equals a card `users[].id` and each child's timezone
+equals the card's (§5.1). See README.md.
+
+## What's deliberately not here
+
+- **An LLM** — the app is fully deterministic (C9); voice/chat stays in
+  Miranda.
+- **A database** — the medical card is the single source of truth (C3).
+- **Offline queueing / offline app shell** — online-only; the offline banner
+  disables writes (§7.5).
+- **Push notifications** — no push handlers in the service worker.
+- **Account management** — passkey/password management stays in Miranda's
+  Profile screen.
+- **Editing finished entries** — delete and re-log only; `edit_last_sleep`
+  is not exposed.
+- **In-feeding side switching** — the side split is entered at finish.
+- **Docker / CI** — host-native systemd --user binary; `make check` is the
+  gate (family decision).
