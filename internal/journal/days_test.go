@@ -149,6 +149,7 @@ func TestComputeDays_DiapersAndChronologicalEntries(t *testing.T) {
 	require.Len(t, days.Today.Entries, 3)
 	assert.Equal(t, "d1", days.Today.Entries[0].ID)
 	assert.Equal(t, "f1", days.Today.Entries[1].ID)
+	assert.Equal(t, "water", days.Today.Entries[1].Type, "feeding entries carry their type for the detail sheet")
 	assert.Equal(t, "d2", days.Today.Entries[2].ID)
 	assert.Equal(t, "Грязный (жёлтый, мягкий)", days.Today.Entries[2].Summary)
 }

@@ -6,6 +6,8 @@ import * as api from "../api.js";
 import * as store from "../store.js";
 import * as sheet from "../sheet.js";
 import * as undo from "../undo.js";
+import { doWrite, afterWrite } from "../write.js";
+import { stepperRow, wireSteppers, toLocalInput } from "../form.js";
 import { showToast } from "../toast.js";
 import { confirmDialog } from "../dialog.js";
 import { t, fmtTime, fmtAgo } from "../i18n.js";
@@ -168,33 +170,6 @@ function render() {
   tick();
 }
 
-// --- write helper (§5.5 conflicts, retries, double taps) ---
-
-async function doWrite(btn, fn) {
-  if (btn) btn.disabled = true;
-  try {
-    return await fn();
-  } catch (err) {
-    if (err.status === 409) {
-      showToast(t("conflict_toast"), { type: "info" });
-      await store.refresh("state").catch(() => {});
-    } else if (err.status === 502 || err.status === 0) {
-      showToast(t("write_uncertain_toast"), { type: "error" });
-      await store.refresh("state").catch(() => {});
-    } else if (err.status !== 403 && err.name !== "AbortError") {
-      showToast(err.message || t("write_failed"), { type: "error" });
-    }
-    throw err;
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function afterWrite(label, revert) {
-  await store.refreshAfterWrite();
-  undo.offerUndo(label, revert);
-}
-
 // --- feeding ---
 
 function onFeedingTap() {
@@ -261,7 +236,7 @@ function renderTypeDetail(detail, type, ctl) {
           class="w-full rounded-xl border border-(--color-border-strong) bg-(--color-bg) px-3.5 py-2.5 text-sm" />` : ""}
         <button type="button" class="start-btn w-full rounded-xl bg-(--color-feed) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("feeding_start_button")}</button>
       </div>`;
-    wireSteppers(detail);
+    wireSteppersWithWarn(detail);
     detail.querySelector(".start-btn").addEventListener("click", async (e) => {
       const offered = Number(detail.querySelector('[data-step="offeredMl"] input').value) || 0;
       const formulaName = detail.querySelector('[name="formulaName"]')?.value.trim() || "";
@@ -284,7 +259,7 @@ function renderTypeDetail(detail, type, ctl) {
         ${stepperRow("eatenMl", t("feeding_eaten_ml"), 0, 500, 10, 30)}
         <button type="button" class="save-btn w-full rounded-xl bg-(--color-feed) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("save_button")}</button>
       </div>`;
-    wireSteppers(detail);
+    wireSteppersWithWarn(detail);
     detail.querySelector(".save-btn").addEventListener("click", async (e) => {
       const eaten = Number(detail.querySelector('[data-step="eatenMl"] input').value) || 0;
       if (eaten <= 0) {
@@ -387,7 +362,7 @@ function openFinishSheet(f) {
           const val = side === "left" ? (f.leftMinutes ?? elapsedMin) : (f.rightMinutes ?? elapsedMin);
           minutesEl.innerHTML = stepperRow("minutes", t("breast." + side), 1, 120, 1, Math.min(120, val));
         }
-        wireSteppers(minutesEl);
+        wireSteppersWithWarn(minutesEl);
       };
       renderMinutes();
 
@@ -638,7 +613,7 @@ function openSleepFinishSheet(sl) {
           </div>
           <button type="button" class="save-btn w-full rounded-xl bg-(--color-sleep) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("sleep_finish_action")}</button>
         </div>`;
-      wireSteppers(body);
+      wireSteppersWithWarn(body);
       const endInput = body.querySelector('[name="endedAt"]');
       endInput.value = toLocalInput(new Date());
       endInput.max = toLocalInput(new Date(Date.now() + 3600000));
@@ -715,47 +690,8 @@ function openStaleSheet(sl) {
   });
 }
 
-// --- small form helpers ---
-
-function stepperRow(name, label, min, max, step, value) {
-  return `
-    <div data-step="${name}">
-      <p class="mb-1.5 text-sm font-medium text-(--color-text-muted)">${label}</p>
-      <div class="flex items-center gap-2">
-        <button type="button" data-dec class="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-(--color-border) text-(--color-text) transition-colors hover:bg-(--color-surface-2)" aria-label="−">−</button>
-        <input type="number" min="${min}" max="${max}" step="${step}" value="${value}" inputmode="numeric"
-               class="w-full rounded-xl border border-(--color-border-strong) bg-(--color-bg) px-3 py-2.5 text-center text-lg font-semibold tabular-nums" />
-        <button type="button" data-inc class="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-(--color-border) text-(--color-text) transition-colors hover:bg-(--color-surface-2)" aria-label="+">+</button>
-      </div>
-    </div>`;
+// Steppers clamp with a warning toast (§5.2 limits).
+function wireSteppersWithWarn(root) {
+  wireSteppers(root, (min, max) => showToast(t("value_clamped", min, max), { type: "info" }));
 }
 
-function wireSteppers(root) {
-  for (const row of root.querySelectorAll("[data-step]")) {
-    const input = row.querySelector("input");
-    const min = Number(input.min);
-    const max = Number(input.max);
-    const step = Number(input.step) || 1;
-    const clampWarn = () => {
-      let v = Number(input.value);
-      if (Number.isNaN(v)) return;
-      if (v < min || v > max) {
-        showToast(t("value_clamped", min, max), { type: "info" });
-        v = Math.min(max, Math.max(min, v));
-      }
-      input.value = String(v);
-    };
-    row.querySelector("[data-dec]").addEventListener("click", () => {
-      input.value = String(Math.max(min, (Number(input.value) || 0) - step));
-    });
-    row.querySelector("[data-inc]").addEventListener("click", () => {
-      input.value = String(Math.min(max, (Number(input.value) || 0) + step));
-    });
-    input.addEventListener("change", clampWarn);
-  }
-}
-
-function toLocalInput(d) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}

@@ -1,15 +1,359 @@
-// Day screen (P4, §7.3) — TODO(next increment): summary cards, the 24-hour
-// strip and the entry list with detail sheets. Until then an honest empty
-// state; the tab and route already work.
-import { t } from "../i18n.js";
+// Day screen (P4, §7.3): "Сегодня" and "Вчера" as visually separate blocks,
+// each with summary cards (Еда / Сон / Подгузники), a 24-hour strip (sleep
+// bars, feeding dots, diaper ticks, now-line today) and the chronological
+// entry list. Tapping an entry opens a detail sheet with "Удалить" and, for
+// an unfinished timed feeding, "Указать окончание" (§4.4). No swipe or
+// long-press gestures.
+import * as api from "../api.js";
+import * as store from "../store.js";
+import * as sheet from "../sheet.js";
+import * as undo from "../undo.js";
+import { doWrite, afterWrite } from "../write.js";
+import { stepperRow, wireSteppers, toLocalInput, esc } from "../form.js";
+import { showToast } from "../toast.js";
+import { confirmDialog } from "../dialog.js";
+import { t, fmtTime, fmtDateTime, fmtMinutes } from "../i18n.js";
+import * as clientlog from "../clientlog.js";
+
+const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴" };
+const TIMED_TYPES = new Set(["breast", "expressed_milk", "formula"]);
+
+let container = null;
+let days = null;
+let unsubs = [];
 
 export function mount(el) {
-  el.innerHTML = `
-    <div class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-      <span class="text-5xl" aria-hidden="true">🌤️</span>
-      <h2 class="text-lg font-semibold text-(--color-text)">${t("tab_day")}</h2>
-      <p class="text-sm text-(--color-text-muted)">${t("screen_in_progress")}</p>
+  container = el;
+  days = store.get("days") || null;
+  render();
+  unsubs = [
+    store.on("update:days", (d) => {
+      days = d;
+      render();
+    }),
+    store.on("child", () => {
+      days = store.get("days") || null;
+      render();
+    }),
+    store.on("readonly", render),
+  ];
+  window.addEventListener("baby:lang", render);
+}
+
+export function unmount() {
+  for (const u of unsubs) u();
+  unsubs = [];
+  window.removeEventListener("baby:lang", render);
+  container = null;
+}
+
+// --- child-local time helpers (the strip positions events in the child's
+// timezone, S-31) ---
+
+function tz() {
+  return store.currentChild()?.timezone || undefined;
+}
+
+function localDate(iso) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz(), year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+
+function localMinutes(iso) {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: tz(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
+  const h = Number(parts.find((p) => p.type === "hour").value);
+  const m = Number(parts.find((p) => p.type === "minute").value);
+  return h * 60 + m;
+}
+
+// --- render ---
+
+function render() {
+  if (!container) return;
+  if (!days) {
+    container.innerHTML = `
+      <div class="flex flex-col gap-4 p-4">
+        <div class="skeleton h-40 animate-shimmer"></div>
+        <div class="skeleton h-40 animate-shimmer"></div>
+      </div>`;
+    return;
+  }
+  container.innerHTML = `
+    <div class="mx-auto flex max-w-2xl flex-col gap-6 p-4">
+      ${dayBlock(days.today, true, days.yesterday)}
+      ${dayBlock(days.yesterday, false, days.today)}
+    </div>`;
+  for (const btn of container.querySelectorAll("[data-entry]")) {
+    btn.addEventListener("click", () => {
+      const [which, id] = [btn.dataset.day, btn.dataset.entry];
+      const entry = days[which].entries.find((e) => e.id === id);
+      if (entry) openDetailSheet(entry);
+    });
+  }
+}
+
+function dayBlock(day, isToday, otherDay) {
+  const header = isToday ? t("day_today") : t("day_yesterday");
+  return `
+    <section class="${isToday ? "" : "opacity-90"}">
+      <div class="mb-2 flex items-center justify-between gap-2 px-1">
+        <h2 class="${isToday ? "text-lg font-semibold text-(--color-text)" : "text-base font-medium text-(--color-text-muted)"}">${header}</h2>
+        <span class="text-xs text-(--color-text-faint)">${esc(day.date)}</span>
+      </div>
+      ${day.incomplete ? `<div class="mb-2 rounded-lg bg-(--color-warning-bg)/10 px-3 py-1.5 text-xs font-medium text-(--color-warning-text)">${t("day_incomplete")}</div>` : ""}
+      <div class="grid grid-cols-3 gap-2">
+        ${foodCard(day)}
+        ${sleepCard(day)}
+        ${diaperCard(day)}
+      </div>
+      ${strip(day, isToday, otherDay)}
+      ${entryList(day, isToday)}
+    </section>`;
+}
+
+function card(title, big, lines) {
+  return `
+    <div class="rounded-xl border border-(--color-border) bg-(--color-surface)/70 p-3">
+      <p class="text-xs font-medium text-(--color-text-muted)">${title}</p>
+      <p class="mt-1 text-lg font-semibold leading-tight text-(--color-text)">${big}</p>
+      <div class="mt-1 space-y-0.5 text-[11px] leading-snug text-(--color-text-faint)">${lines}</div>
     </div>`;
 }
 
-export function unmount() {}
+function foodCard(day) {
+  const f = day.feedings;
+  const lines = [];
+  if (f.breastMinutes.left || f.breastMinutes.right) {
+    lines.push(`<p>${t("feeding.type.breast")}: ${t("summary.breastBoth", f.breastMinutes.left, f.breastMinutes.right)}</p>`);
+  }
+  for (const type of ["expressed_milk", "formula", "water"]) {
+    if (f.ml[type] > 0) lines.push(`<p>${t("feeding.type." + type)}: ${t("unit.ml", f.ml[type])}</p>`);
+  }
+  if (f.solidsGrams > 0) lines.push(`<p>${t("feeding.type.solids")}: ${t("unit.g", f.solidsGrams)}</p>`);
+  return card(t("day_food"), String(f.count), lines.join(""));
+}
+
+function sleepCard(day) {
+  const s = day.sleep;
+  const lines = [];
+  if (s.napMinutes > 0) lines.push(`<p>${t("day_sleep_nap", fmtMinutes(s.napMinutes))}</p>`);
+  if (s.nightMinutes > 0) lines.push(`<p>${t("day_sleep_night", fmtMinutes(s.nightMinutes))}</p>`);
+  if (s.count > 0) lines.push(`<p>${t("day_sleep_count", s.count)}</p>`);
+  if (s.open) lines.push(`<p class="font-medium text-(--color-sleep-text)">${t("day_sleep_open", fmtMinutes(s.open.elapsedMinutes))}</p>`);
+  lines.push(`<p>${t("day_awake", fmtMinutes(day.awakeMinutes))}</p>`);
+  return card(t("day_sleep"), fmtMinutes(s.totalMinutes), lines.join(""));
+}
+
+function diaperCard(day) {
+  const d = day.diapers;
+  const lines = [];
+  for (const type of ["wet", "dirty", "mixed", "dry"]) {
+    if (d.byType[type] > 0) lines.push(`<p>${t("diaper.type." + type)}: ${d.byType[type]}</p>`);
+  }
+  return card(t("day_diapers"), String(d.count), lines.join(""));
+}
+
+// --- 24-hour strip ---
+
+function sleepIntervals(day, isToday, otherDay) {
+  const intervals = [];
+  const onDay = (iso) => localDate(iso) === day.date;
+  for (const e of day.entries) {
+    if (e.kind !== "sleep") continue;
+    const start = onDay(e.startedAt) ? localMinutes(e.startedAt) : 0;
+    let end;
+    if (e.endedAt) end = onDay(e.endedAt) ? localMinutes(e.endedAt) : 1440;
+    else end = isToday ? localMinutes(new Date().toISOString()) : 1440;
+    intervals.push([start, Math.max(end, start + 3)]);
+  }
+  // The carried tail of a sleep that started the other day: its minutes
+  // belong to this day too (§5.4 overlap split), so the strip shows them.
+  if (otherDay) {
+    for (const e of otherDay.entries) {
+      if (e.kind !== "sleep" || onDay(e.startedAt)) continue;
+      const crosses = !e.endedAt || onDay(e.endedAt);
+      if (!crosses) continue;
+      const end = e.endedAt ? localMinutes(e.endedAt) : isToday ? localMinutes(new Date().toISOString()) : 1440;
+      if (end > 0) intervals.push([0, Math.max(end, 3)]);
+    }
+  }
+  return intervals;
+}
+
+function strip(day, isToday, otherDay) {
+  const pct = (min) => (Math.min(1440, Math.max(0, min)) / 1440) * 100;
+  const bars = sleepIntervals(day, isToday, otherDay)
+    .map(([a, b]) => `<div class="absolute top-1 h-5 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
+    .join("");
+  const dots = day.entries
+    .filter((e) => e.kind === "feeding")
+    .map((e) => `<div class="absolute top-8 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .join("");
+  const ticks = day.entries
+    .filter((e) => e.kind === "diaper")
+    .map((e) => `<div class="absolute top-7 h-4 w-1 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .join("");
+  const now = isToday
+    ? `<div class="absolute inset-y-0 w-px bg-(--color-text)" style="left:${pct(localMinutes(new Date().toISOString()))}%"></div>`
+    : "";
+  return `
+    <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-1 pt-2">
+      <div class="relative h-12">${bars}${dots}${ticks}${now}</div>
+      <div class="flex justify-between text-[10px] tabular-nums text-(--color-text-faint)">
+        <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
+      </div>
+    </div>`;
+}
+
+// --- entry list + detail sheet ---
+
+function entryList(day, isToday) {
+  if (day.entries.length === 0) {
+    return `<p class="mt-3 rounded-xl border border-dashed border-(--color-border) px-4 py-6 text-center text-sm text-(--color-text-faint)">${t("day_no_entries")}</p>`;
+  }
+  const rows = day.entries.map((e) => `
+    <button type="button" data-entry="${esc(e.id)}" data-day="${isToday ? "today" : "yesterday"}"
+            class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-(--color-surface-2)">
+      <span class="w-12 shrink-0 text-xs tabular-nums text-(--color-text-faint)">${fmtTime(e.startedAt)}</span>
+      <span class="shrink-0 text-lg" aria-hidden="true">${KIND_EMOJI[e.kind] || ""}</span>
+      <span class="min-w-0 flex-1 truncate text-sm text-(--color-text)">${esc(e.summary)}</span>
+      ${e.unfinished ? `<span class="shrink-0 rounded-full bg-(--color-warning-bg)/10 px-2 py-0.5 text-[10px] font-medium text-(--color-warning-text)">${t("entry.unfinished")}</span>` : ""}
+    </button>`).join("");
+  return `<div class="mt-2 divide-y divide-(--color-border)/60 rounded-xl border border-(--color-border) bg-(--color-surface)/50">${rows}</div>`;
+}
+
+function openDetailSheet(entry) {
+  clientlog.log("entry_open", { kind: entry.kind, id: entry.id });
+  sheet.openSheet({
+    title: t("entry_detail_title"),
+    build: (body, ctl) => renderDetail(body, ctl, entry),
+  });
+}
+
+function renderDetail(body, ctl, entry) {
+  const ro = store.isReadOnly();
+  const canFinish = entry.kind === "feeding" && entry.unfinished && TIMED_TYPES.has(entry.type);
+  body.innerHTML = `
+    <div class="space-y-4">
+      <div class="flex items-start gap-3">
+        <span class="text-3xl" aria-hidden="true">${KIND_EMOJI[entry.kind] || ""}</span>
+        <div class="min-w-0">
+          <p class="text-base font-semibold text-(--color-text)">${t("kind." + entry.kind)}</p>
+          <p class="text-sm text-(--color-text-muted)">${esc(entry.summary)}</p>
+        </div>
+      </div>
+      <dl class="space-y-1.5 text-sm">
+        <div class="flex justify-between gap-3"><dt class="text-(--color-text-faint)">${t("entry_started")}</dt><dd class="text-(--color-text)">${fmtDateTime(entry.startedAt)}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-(--color-text-faint)">${t("entry_ended")}</dt><dd class="text-(--color-text)">${entry.endedAt ? fmtDateTime(entry.endedAt) : t("entry.unfinished")}</dd></div>
+        ${entry.loggedBy ? `<div class="flex justify-between gap-3"><dt class="text-(--color-text-faint)">${t("entry_logged_by_label")}</dt><dd class="text-(--color-text)">${esc(entry.loggedBy)}</dd></div>` : ""}
+      </dl>
+      ${ro ? "" : `
+      <div class="flex flex-col gap-2">
+        ${canFinish ? `<button type="button" class="finish-btn w-full rounded-xl bg-(--color-feed) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("entry_finish_action")}</button>` : ""}
+        <button type="button" class="delete-btn w-full rounded-xl border border-(--color-danger-border) px-4 py-2.5 text-sm font-medium text-(--color-danger-text) transition-colors hover:bg-(--color-danger-bg)">${t("delete_button")}</button>
+      </div>`}
+    </div>`;
+
+  body.querySelector(".delete-btn")?.addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: t("delete_button"),
+      message: t("delete_confirm_message"),
+      confirmLabel: t("delete_button"),
+      danger: true,
+    });
+    if (!ok) return;
+    await doWrite(null, async () => {
+      await api.del(`/api/entries/${entry.kind}/${entry.id}`);
+      await store.refreshAfterWrite();
+      showToast(t("entry_deleted_toast"), { type: "success" });
+      ctl.close();
+    }).catch(() => {});
+  });
+
+  body.querySelector(".finish-btn")?.addEventListener("click", () => {
+    ctl.markDirty();
+    renderFinishForm(body, ctl, entry);
+  });
+}
+
+// "Указать окончание" (§4.4): finish_feeding with the id and a REQUIRED
+// endedAt within start + 4 h (and at most +1 h into the future).
+function renderFinishForm(body, ctl, entry) {
+  const startMs = Date.parse(entry.startedAt);
+  const maxEnd = new Date(Math.min(startMs + 4 * 3600000, Date.now() + 3600000));
+  const isBreast = entry.type === "breast";
+  const both = isBreast && entry.breastSide === "both";
+  const isBottle = entry.type === "expressed_milk" || entry.type === "formula";
+
+  body.innerHTML = `
+    <div class="space-y-4">
+      <h3 class="text-base font-semibold text-(--color-text)">${t("entry_finish_title")}</h3>
+      <div>
+        <p class="mb-1.5 text-sm font-medium text-(--color-text-muted)">${t("entry_end_time")}</p>
+        <input name="endedAt" type="datetime-local" required class="w-full rounded-xl border border-(--color-border-strong) bg-(--color-bg) px-3.5 py-2.5 text-sm" />
+      </div>
+      ${both ? `
+      <div class="space-y-3">
+        ${stepperRow("leftMinutes", t("breast.left"), 1, 120, 1, 10)}
+        ${stepperRow("rightMinutes", t("breast.right"), 1, 120, 1, 10)}
+      </div>` : ""}
+      ${isBottle ? `
+      <div class="space-y-3">
+        ${stepperRow("eatenMl", t("feeding_eaten_ml"), 0, 500, 10, 0)}
+        ${stepperRow("offeredMl", t("feeding_offered_ml"), 0, 500, 10, 0)}
+      </div>` : ""}
+      <input name="note" type="text" placeholder="${t("note_placeholder")}" class="w-full rounded-xl border border-(--color-border-strong) bg-(--color-bg) px-3.5 py-2.5 text-sm" />
+      <p class="validation hidden text-sm text-(--color-danger-text)"></p>
+      <button type="button" class="save-btn w-full rounded-xl bg-(--color-feed) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("save_button")}</button>
+    </div>`;
+
+  wireSteppers(body, (min, max) => showToast(t("value_clamped", min, max), { type: "info" }));
+  const endInput = body.querySelector('[name="endedAt"]');
+  endInput.value = toLocalInput(new Date(Math.min(Date.now(), maxEnd.getTime())));
+  endInput.max = toLocalInput(maxEnd);
+  endInput.min = toLocalInput(new Date(startMs));
+  endInput.addEventListener("input", () => ctl.markDirty());
+
+  const num = (name) => {
+    const el = body.querySelector(`[data-step="${name}"] input`);
+    return el ? Number(el.value) : null;
+  };
+  const validation = body.querySelector(".validation");
+  const saveBtn = body.querySelector(".save-btn");
+
+  function validate() {
+    let problem = "";
+    if (!endInput.value) problem = t("entry_end_required");
+    else if (isBottle && !(num("eatenMl") > 0)) problem = t("feeding_eaten_required");
+    else if (isBottle && num("offeredMl") > 0 && num("eatenMl") > num("offeredMl")) problem = t("feeding_eaten_gt_offered");
+    validation.textContent = problem;
+    validation.classList.toggle("hidden", !problem);
+    saveBtn.disabled = !!problem;
+    saveBtn.classList.toggle("opacity-60", !!problem);
+    return !problem;
+  }
+  body.addEventListener("input", validate);
+  validate();
+
+  saveBtn.addEventListener("click", async () => {
+    if (!validate()) return;
+    const patch = { feedingId: entry.id, endedAt: new Date(endInput.value).toISOString() };
+    if (both) {
+      patch.leftMinutes = num("leftMinutes");
+      patch.rightMinutes = num("rightMinutes");
+    }
+    if (isBottle) {
+      patch.eatenMl = num("eatenMl");
+      if (num("offeredMl") > 0) patch.offeredMl = num("offeredMl");
+    }
+    const note = body.querySelector('[name="note"]').value.trim();
+    if (note) patch.note = note;
+    await doWrite(saveBtn, async () => {
+      const res = await api.post("/api/feedings/finish", patch);
+      const startFields = { type: entry.type, startedAt: entry.startedAt };
+      if (entry.breastSide) startFields.breastSide = entry.breastSide;
+      await afterWrite(t("undo_feeding_finished"), undo.revertFinishFeeding(res.feeding, startFields));
+      showToast(t("entry_finished_toast"), { type: "success" });
+      ctl.close();
+    }).catch(() => {});
+  });
+}

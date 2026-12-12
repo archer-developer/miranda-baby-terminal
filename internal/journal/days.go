@@ -92,7 +92,9 @@ type DiaperStats struct {
 }
 
 // DayEntry is one line of the day's chronological list. Summary is
-// localized server-side from the shared i18n catalog (spec §7.8).
+// localized server-side from the shared i18n catalog (spec §7.8). Type and
+// BreastSide ride along for feedings so the Day detail sheet can prefill
+// "Указать окончание" and build its undo revert without a second fetch.
 type DayEntry struct {
 	Kind       string `json:"kind"`
 	ID         string `json:"id"`
@@ -101,6 +103,8 @@ type DayEntry struct {
 	Summary    string `json:"summary"`
 	LoggedBy   string `json:"loggedBy,omitempty"`
 	Unfinished bool   `json:"unfinished,omitempty"`
+	Type       string `json:"type,omitempty"`
+	BreastSide string `json:"breastSide,omitempty"`
 }
 
 // ComputeDays derives both days from card entries (newest first) and the
@@ -240,6 +244,8 @@ func addFeeding(day *DayStats, f Feeding, started, now time.Time, loc *time.Loca
 		Summary:    feedingSummary(f, strings),
 		LoggedBy:   f.LoggedBy,
 		Unfinished: f.EndedAt == "",
+		Type:       f.Type,
+		BreastSide: f.BreastSide,
 	}
 	if f.EndedAt != "" {
 		ended, err := ParseCardTime(f.EndedAt, loc)
