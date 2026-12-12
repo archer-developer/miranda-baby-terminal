@@ -201,6 +201,16 @@ func (s *Server) handleWebAuthnFinish(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.auth.WebAuthnFinish(r.Context(), in.ChallengeID, in.Credential)
 	if err != nil {
+		if errors.Is(err, authclient.ErrInvalidAssertion) {
+			// The credential ID is a public identifier, not key material;
+			// logging it on rejection lets an operator spot a stale passkey
+			// the device still offers but the auth DB no longer knows.
+			var cred struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal(in.Credential, &cred)
+			s.logger.Warn("webauthn: assertion rejected", "credential_id", cred.ID)
+		}
 		s.writeAuthError(w, err)
 		return
 	}
