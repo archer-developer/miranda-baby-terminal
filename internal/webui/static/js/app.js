@@ -258,6 +258,15 @@ store.on("child", () => {
 });
 store.on("no-access", () => renderNoAccess());
 
+// A language change swaps every client-rendered string at once (S-67);
+// the shell's own template strings carry data-i18n for the same pass.
+window.addEventListener("baby:lang", () => {
+  for (const el of document.querySelectorAll("[data-i18n]")) {
+    el.textContent = t(el.dataset.i18n);
+  }
+  syncHeader();
+});
+
 async function boot() {
   let sess;
   try {
