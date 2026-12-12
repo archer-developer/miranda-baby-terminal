@@ -96,6 +96,7 @@ func New(cfg config.Config, auth AuthClient, card CardClient, logger *slog.Logge
 
 	// Protected routes.
 	mux.HandleFunc("GET /api/session", s.requireSession(s.handleSession))
+	s.registerDataRoutes(mux)
 
 	return s.logRequests(mux)
 }

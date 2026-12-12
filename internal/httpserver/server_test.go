@@ -126,32 +126,157 @@ func (f *fakeAuth) handler() http.Handler {
 	return mux
 }
 
-// fakeCard answers list_diapers: subject "hidden" gets USER_NOT_FOUND, any
-// other subject an empty journal. Requests are counted for probe-cache and
-// allowlist assertions.
-func fakeCardHandler(requests *atomic.Int64) http.Handler {
+// fakeCard is a real go-sdk MCP server answering the terminal's journal
+// tools. It records every tool call (identity assertions), can force an
+// error code per tool, and serves seeded list entries. Subject "hidden"
+// gets USER_NOT_FOUND on list_diapers (the access probe).
+type fakeCard struct {
+	requests atomic.Int64 // tool calls only, not MCP session setup
+
+	mu      sync.Mutex
+	calls   []cardCall
+	errCode map[string]string // tool → code to answer with IsError
+	lists   map[string][]any  // list tool → seeded entries
+}
+
+type cardCall struct {
+	tool string
+	args map[string]any
+}
+
+func (f *fakeCard) record(tool string, args map[string]any) {
+	f.mu.Lock()
+	f.calls = append(f.calls, cardCall{tool: tool, args: args})
+	f.mu.Unlock()
+}
+
+func (f *fakeCard) callsFor(tool string) []cardCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []cardCall
+	for _, c := range f.calls {
+		if c.tool == tool {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (f *fakeCard) handler() http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "fake-card", Version: "0.1.0"}, nil)
-	server.AddTool(&mcp.Tool{
-		Name:        "medical.list_diapers",
-		Description: "fake",
-		InputSchema: &jsonschema.Schema{Type: "object"},
-	}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		// Count tool calls only — MCP session setup (initialize,
-		// notifications) also hits the HTTP handler but is not a probe.
-		requests.Add(1)
-		var args map[string]any
-		_ = json.Unmarshal(req.Params.Arguments, &args)
-		subject, _ := args["subjectId"].(string)
-		if subject == "hidden" {
+	objectSchema := &jsonschema.Schema{Type: "object"}
+
+	add := func(name string, fn func(args map[string]any) (*mcp.CallToolResult, error)) {
+		server.AddTool(&mcp.Tool{Name: name, Description: "fake", InputSchema: objectSchema},
+			func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				f.requests.Add(1)
+				var args map[string]any
+				_ = json.Unmarshal(req.Params.Arguments, &args)
+				f.record(name, args)
+
+				f.mu.Lock()
+				code := f.errCode[name]
+				f.mu.Unlock()
+				if code != "" {
+					return &mcp.CallToolResult{
+						IsError: true,
+						Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(`{"code":%q,"message":"fake"}`, code)}},
+					}, nil
+				}
+				return fn(args)
+			})
+	}
+	structured := func(v any) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{StructuredContent: v}, nil
+	}
+	listAnswer := func(tool string, args map[string]any) (*mcp.CallToolResult, error) {
+		if tool == "medical.list_diapers" && args["subjectId"] == "hidden" {
 			return &mcp.CallToolResult{
 				IsError: true,
 				Content: []mcp.Content{&mcp.TextContent{Text: `{"code":"USER_NOT_FOUND","message":"no access"}`}},
 			}, nil
 		}
-		return &mcp.CallToolResult{
-			StructuredContent: map[string]any{"entries": []any{}, "truncated": false},
-		}, nil
+		f.mu.Lock()
+		entries := f.lists[tool]
+		f.mu.Unlock()
+		if entries == nil {
+			entries = []any{}
+		}
+		return structured(map[string]any{"entries": entries, "truncated": false})
+	}
+
+	for _, tool := range []string{"medical.list_feedings", "medical.list_diapers", "medical.list_sleeps"} {
+		tool := tool
+		add(tool, func(args map[string]any) (*mcp.CallToolResult, error) { return listAnswer(tool, args) })
+	}
+
+	add("medical.log_feeding", func(args map[string]any) (*mcp.CallToolResult, error) {
+		entries, _ := args["entries"].([]any)
+		entry, _ := entries[0].(map[string]any)
+		out := map[string]any{"feedingId": "f-new"}
+		for k, v := range entry {
+			out[k] = v
+		}
+		if out["startedAt"] == nil {
+			out["startedAt"] = "2026-12-12 12:00"
+		}
+		return structured(map[string]any{"entries": []any{out}})
 	})
+	add("medical.finish_feeding", func(args map[string]any) (*mcp.CallToolResult, error) {
+		id, _ := args["feedingId"].(string)
+		if id == "" {
+			id = "f-open"
+		}
+		ended, _ := args["endedAt"].(string)
+		if ended == "" {
+			ended = "2026-12-12 12:30"
+		}
+		return structured(map[string]any{
+			"feedingId": id, "type": "breast", "startedAt": "2026-12-12 12:00", "endedAt": ended,
+		})
+	})
+	add("medical.log_diaper", func(args map[string]any) (*mcp.CallToolResult, error) {
+		entries, _ := args["entries"].([]any)
+		entry, _ := entries[0].(map[string]any)
+		out := map[string]any{"diaperId": "d-new"}
+		for k, v := range entry {
+			out[k] = v
+		}
+		if out["changedAt"] == nil {
+			out["changedAt"] = "2026-12-12 12:00"
+		}
+		return structured(map[string]any{"entries": []any{out}})
+	})
+	add("medical.log_sleep", func(args map[string]any) (*mcp.CallToolResult, error) {
+		entries, _ := args["entries"].([]any)
+		entry, _ := entries[0].(map[string]any)
+		out := map[string]any{"sleepId": "s-new"}
+		for k, v := range entry {
+			out[k] = v
+		}
+		if out["startedAt"] == nil {
+			out["startedAt"] = "2026-12-12 12:00"
+		}
+		if out["endedAt"] == nil {
+			out["open"] = true
+		}
+		return structured(map[string]any{"entries": []any{out}})
+	})
+	add("medical.finish_sleep", func(args map[string]any) (*mcp.CallToolResult, error) {
+		ended, _ := args["endedAt"].(string)
+		if ended == "" {
+			ended = "2026-12-12 12:30"
+		}
+		return structured(map[string]any{
+			"sleepId": "s-open", "type": "nap", "startedAt": "2026-12-12 11:00", "endedAt": ended,
+		})
+	})
+	for _, tool := range []string{"medical.delete_feeding", "medical.delete_diaper", "medical.delete_sleep"} {
+		add(tool, func(map[string]any) (*mcp.CallToolResult, error) {
+			return structured(map[string]any{"deleted": true})
+		})
+	}
+
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 }
 
@@ -162,18 +287,24 @@ type testEnv struct {
 	authSrv  *httptest.Server
 	cardSrv  *httptest.Server
 	auth     *fakeAuth
+	card     *fakeCard
 	cardReqs *atomic.Int64
 	logs     *bytes.Buffer
 }
 
 func newTestEnv(t *testing.T, children []config.ChildConfig) *testEnv {
 	t.Helper()
-	env := &testEnv{auth: &fakeAuth{loggedOut: make(map[string]bool)}, cardReqs: &atomic.Int64{}, logs: &bytes.Buffer{}}
+	env := &testEnv{
+		auth: &fakeAuth{loggedOut: make(map[string]bool)},
+		card: &fakeCard{errCode: make(map[string]string), lists: make(map[string][]any)},
+		logs: &bytes.Buffer{},
+	}
+	env.cardReqs = &env.card.requests
 	logger := slog.New(slog.NewTextHandler(env.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	env.authSrv = httptest.NewTLSServer(env.auth.handler())
 	t.Cleanup(env.authSrv.Close)
-	env.cardSrv = httptest.NewTLSServer(fakeCardHandler(env.cardReqs))
+	env.cardSrv = httptest.NewTLSServer(env.card.handler())
 	t.Cleanup(env.cardSrv.Close)
 
 	authCA := filepath.Join(t.TempDir(), "auth-ca.pem")
