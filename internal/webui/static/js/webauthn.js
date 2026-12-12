@@ -98,9 +98,12 @@ export async function loginWithPasskey() {
   });
   if (!beginRes.ok) throw await errorOf(beginRes, "begin failed");
   const { challenge_id, public_key_options } = await beginRes.json();
-  prepareRequestOptions(public_key_options);
+  // miranda-auth nests the browser options under publicKey inside
+  // public_key_options; accept both the nested and a flat shape.
+  const publicKey = public_key_options.publicKey || public_key_options;
+  prepareRequestOptions(publicKey);
 
-  const credential = await navigator.credentials.get({ publicKey: public_key_options });
+  const credential = await navigator.credentials.get({ publicKey });
 
   const finishRes = await fetch("/api/auth/webauthn/finish", {
     method: "POST",

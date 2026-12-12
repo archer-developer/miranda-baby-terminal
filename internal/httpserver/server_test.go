@@ -72,7 +72,7 @@ func (f *fakeAuth) handler() http.Handler {
 	mux.HandleFunc("POST /v1/webauthn/login/begin", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"challenge_id":       "ch1",
-			"public_key_options": map[string]any{"challenge": "abc"},
+			"public_key_options": map[string]any{"publicKey": map[string]any{"challenge": "abc", "rpId": "miranda.example"}},
 		})
 	})
 	mux.HandleFunc("POST /v1/webauthn/login/finish", func(w http.ResponseWriter, r *http.Request) {
@@ -451,6 +451,9 @@ func TestWebAuthnBeginFinish_RelaysCredentialUnchanged(t *testing.T) {
 	rec := doJSON(t, env.handler, http.MethodPost, "/api/auth/webauthn/begin", `{}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"challenge_id":"ch1"`)
+	// The upstream nests the browser options under publicKey; the relay
+	// passes the whole structure through unchanged (the PWA unwraps it).
+	assert.Contains(t, rec.Body.String(), `"public_key_options":{"publicKey":{"challenge":"abc","rpId":"miranda.example"}}`)
 
 	credential := `{"id":"cred1","response":{"clientDataJSON":"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0="}}`
 	rec = doJSON(t, env.handler, http.MethodPost, "/api/auth/webauthn/finish",
