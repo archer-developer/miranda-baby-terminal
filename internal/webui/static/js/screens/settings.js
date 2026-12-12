@@ -1,0 +1,139 @@
+// Settings (§7.8, S-66): child (several visible only), language, undo
+// toggle, theme, account + logout. Not a tab — the bar stays with no tab
+// active. A child switch confirms discarding a dirty sheet first (§5.5),
+// then returns to the previous screen.
+import * as store from "../store.js";
+import * as router from "../router.js";
+import * as sheet from "../sheet.js";
+import { confirmDialog } from "../dialog.js";
+import { t, setLanguage, fmtAge } from "../i18n.js";
+import { applyTheme, currentTheme } from "../theme.js";
+import * as clientlog from "../clientlog.js";
+
+let container = null;
+let unsubs = [];
+
+export function mount(el) {
+  container = el;
+  render();
+  unsubs = [
+    store.on("session", render),
+    store.on("undo-pref", render),
+  ];
+  window.addEventListener("baby:lang", render);
+  window.addEventListener("baby:theme", render);
+}
+
+export function unmount() {
+  for (const u of unsubs) u();
+  unsubs = [];
+  window.removeEventListener("baby:lang", render);
+  window.removeEventListener("baby:theme", render);
+  container = null;
+}
+
+function row(title, inner) {
+  return `
+    <section class="rounded-2xl border border-(--color-border) bg-(--color-surface)/70 p-4">
+      <h2 class="mb-3 text-sm font-semibold text-(--color-text)">${title}</h2>
+      ${inner}
+    </section>`;
+}
+
+function render() {
+  if (!container) return;
+  const sess = store.getSession();
+  const children = store.children();
+  const current = store.currentChild();
+  const lang = document.documentElement.lang;
+  const theme = currentTheme();
+  const displayName = sess?.user?.full_name || sess?.user?.username || "";
+
+  container.innerHTML = `
+    <div class="mx-auto flex max-w-lg flex-col gap-3 p-4">
+      <h1 class="px-1 text-lg font-semibold text-(--color-text)">${t("settings_title")}</h1>
+
+      ${children.length > 1 ? row(t("settings_child"), `
+        <div class="flex flex-col gap-1">
+          ${children.map((c) => `
+            <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-(--color-surface-2)">
+              <input type="radio" name="child" value="${c.id}" ${c.id === current?.id ? "checked" : ""} class="h-4 w-4 accent-(--color-accent)" />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-sm font-medium text-(--color-text)">${c.displayName}</span>
+                <span class="block text-xs text-(--color-text-faint)">${fmtAge(c.birthDate)}</span>
+              </span>
+            </label>`).join("")}
+        </div>`) : children.length === 1 ? row(t("settings_child"), `
+        <p class="text-sm text-(--color-text-muted)">${children[0].displayName} · ${fmtAge(children[0].birthDate)}</p>`) : ""}
+
+      ${row(t("settings_language"), `
+        <div class="flex flex-col gap-1">
+          ${[["en", "English"], ["be", "Беларуская"], ["ru", "Русский"]].map(([code, label]) => `
+            <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-(--color-surface-2)">
+              <input type="radio" name="lang" value="${code}" ${code === lang ? "checked" : ""} class="h-4 w-4 accent-(--color-accent)" />
+              <span class="text-sm font-medium text-(--color-text)">${label}</span>
+            </label>`).join("")}
+        </div>`)}
+
+      ${row(t("settings_undo"), `
+        <label class="flex cursor-pointer items-center justify-between gap-3">
+          <span class="text-sm text-(--color-text-muted)">${t("settings_undo_hint")}</span>
+          <input type="checkbox" name="undo" ${store.undoEnabled() ? "checked" : ""} class="h-5 w-5 accent-(--color-accent)" />
+        </label>`)}
+
+      ${row(t("settings_theme"), `
+        <div class="grid grid-cols-2 gap-2">
+          ${[["light", t("theme_light")], ["dark", t("theme_dark")]].map(([v, label]) => `
+            <button type="button" data-theme="${v}" class="min-h-12 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${v === theme ? "border-(--color-accent-emphasis) bg-(--color-accent)/10 text-(--color-accent-emphasis)" : "border-(--color-border) text-(--color-text) hover:bg-(--color-surface-2)"}">${label}</button>`).join("")}
+        </div>`)}
+
+      ${row(t("settings_account"), `
+        <div class="flex items-center justify-between gap-3">
+          <span class="truncate text-sm font-medium text-(--color-text)">${displayName}</span>
+          <button type="button" class="logout-btn rounded-xl border border-(--color-danger-border) px-4 py-2.5 text-sm font-medium text-(--color-danger-text) transition-colors hover:bg-(--color-danger-bg)">${t("logout_button")}</button>
+        </div>`)}
+    </div>`;
+
+  for (const radio of container.querySelectorAll('[name="child"]')) {
+    radio.addEventListener("change", async () => {
+      if (sheet.isDirty()) {
+        const ok = await confirmDialog({
+          title: t("sheet_discard_title"),
+          message: t("sheet_discard_message"),
+          confirmLabel: t("sheet_discard_confirm"),
+          danger: true,
+        });
+        if (!ok) {
+          render();
+          return;
+        }
+      }
+      clientlog.log("child_switch", { child: radio.value });
+      store.selectChild(radio.value);
+      location.hash = router.previousHash() || "#/";
+    });
+  }
+
+  for (const radio of container.querySelectorAll('[name="lang"]')) {
+    radio.addEventListener("change", async () => {
+      clientlog.log("language_change", { lang: radio.value });
+      await setLanguage(radio.value);
+    });
+  }
+
+  container.querySelector('[name="undo"]').addEventListener("change", (e) => {
+    clientlog.log("undo_toggle", { on: e.target.checked });
+    store.setUndo(e.target.checked);
+  });
+
+  for (const btn of container.querySelectorAll("[data-theme]")) {
+    btn.addEventListener("click", () => {
+      clientlog.log("theme_change", { theme: btn.dataset.theme });
+      applyTheme(btn.dataset.theme);
+    });
+  }
+
+  container.querySelector(".logout-btn").addEventListener("click", () => {
+    window.dispatchEvent(new CustomEvent("baby:logout"));
+  });
+}

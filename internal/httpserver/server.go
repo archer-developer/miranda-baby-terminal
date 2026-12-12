@@ -26,6 +26,7 @@ import (
 	"github.com/archer-developer/miranda-baby-terminal/internal/authclient"
 	"github.com/archer-developer/miranda-baby-terminal/internal/config"
 	"github.com/archer-developer/miranda-baby-terminal/internal/mcpclient"
+	"github.com/archer-developer/miranda-baby-terminal/internal/webui"
 )
 
 // sessionCookie is host-only by construction (no Domain attribute): on the
@@ -46,6 +47,7 @@ type AuthClient interface {
 	WebAuthnFinish(ctx context.Context, challengeID string, credential json.RawMessage) (authclient.LoginResult, error)
 	Introspect(ctx context.Context, sessionToken string) (authclient.Session, error)
 	Logout(ctx context.Context, sessionToken string) error
+	Info(ctx context.Context) (authclient.Info, error)
 }
 
 // CardClient is the medical-card MCP surface this package needs.
@@ -97,6 +99,16 @@ func New(cfg config.Config, auth AuthClient, card CardClient, logger *slog.Logge
 	// Protected routes.
 	mux.HandleFunc("GET /api/session", s.requireSession(s.handleSession))
 	s.registerDataRoutes(mux)
+
+	// The PWA shells and static assets (internal/webui). Mounted at "GET /"
+	// so every more specific /api and /healthz pattern above wins; the
+	// webui mux answers /login, /, /static/**, /sw.js and /set-lang.
+	webHandler, err := webui.New(sessionCookie, auth, logger)
+	if err != nil {
+		// Template/asset failures are packaging bugs, not runtime states.
+		panic("httpserver: webui: " + err.Error())
+	}
+	mux.Handle("GET /", webHandler)
 
 	return s.logRequests(mux)
 }

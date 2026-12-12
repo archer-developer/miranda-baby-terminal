@@ -113,6 +113,9 @@ func (f *fakeAuth) handler() http.Handler {
 			"expires_at": time.Now().Add(time.Hour).UTC().Truncate(time.Second),
 		})
 	})
+	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"webauthn_enabled": true})
+	})
 	mux.HandleFunc("POST /v1/logout", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			SessionToken string `json:"session_token"`

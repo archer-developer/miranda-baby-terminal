@@ -1,9 +1,9 @@
 BINARY := miranda-baby-terminal
 CMD := ./cmd/miranda-baby-terminal
 
-.PHONY: build run fmt lint test check tools deploy
+.PHONY: build run fmt lint test check tools deploy css
 
-build:
+build: css
 	CGO_ENABLED=0 go build -o $(BINARY) $(CMD)
 
 run: build
@@ -21,9 +21,13 @@ test:
 
 check: fmt lint test
 
+css:
+	./scripts/build-css.sh
+
 tools:
 	go install golang.org/x/tools/cmd/goimports@latest
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+	./scripts/download-tailwindcli.sh
 
 deploy:
 	./scripts/deploy.sh
