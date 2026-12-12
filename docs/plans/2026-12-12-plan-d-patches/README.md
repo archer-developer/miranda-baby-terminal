@@ -11,8 +11,11 @@ gate green on the commit: gofmt/goimports, golangci-lint, `go test -race`,
 `miranda-medical-card` repository (branch `finish-feeding-allowlist` off
 `8905b20`, commits `fbc95d9`…`8d7d52b`); the gate and the Task 7 smoke run
 were re-verified on the real checkout, `master` was fast-forwarded to
-`8d7d52b` and pushed to origin. See the plan's Execution record. Task 8
-(deploy, register the terminal's token) is still pending with the owner.
+`8d7d52b` and pushed to origin. See the plan's Execution record. The code
+was deployed to the live host the same day (Task 8 Steps 1–2: backup,
+deploy with config unchanged, `callers=[default]`). Pending: the owner's
+live-model check (Step 3) and the terminal's token registration (Step 4,
+deferred until the terminal is about to be deployed).
 
 Base: `miranda-medical-card` `master` at `8905b20` ("ADR 013: record Miranda's
 tool choice on production").
