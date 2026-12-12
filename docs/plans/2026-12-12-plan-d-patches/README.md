@@ -5,13 +5,19 @@ Plan: `../2026-12-12-medical-card-finish-feeding-allowlist-plan.md`.
 These seven patches are Tasks 1–7 of Plan D, implemented and replayed in a
 scratch clone of `miranda-medical-card` (each task: tests red on the parent,
 gate green on the commit: gofmt/goimports, golangci-lint, `go test -race`,
-`go mod tidy -diff`). They are NOT applied to the real `miranda-medical-card`
-repository yet, and Plan D itself has not been through the review swarm.
+`go mod tidy -diff`). Plan D itself has not been through the review swarm.
+
+**Applied on 2026-12-12:** `git am` of this series onto the real
+`miranda-medical-card` repository (branch `finish-feeding-allowlist` off
+`8905b20`, commits `fbc95d9`…`8d7d52b`); the gate and the Task 7 smoke run
+were re-verified on the real checkout, `master` was fast-forwarded to
+`8d7d52b` and pushed to origin. See the plan's Execution record. Task 8
+(deploy, register the terminal's token) is still pending with the owner.
 
 Base: `miranda-medical-card` `master` at `8905b20` ("ADR 013: record Miranda's
 tool choice on production").
 
-Apply on a branch of that repository:
+How they were applied (historical):
 
 ```bash
 cd <path to miranda-medical-card>

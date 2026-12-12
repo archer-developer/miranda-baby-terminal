@@ -1,5 +1,7 @@
 # Medical Card: `finish_feeding` and Per-Token Tool Allowlist Implementation Plan (Plan D)
 
+> **Status: EXECUTED (Tasks 1–7).** The patch series (`2026-12-12-plan-d-patches/`) was applied to the real `miranda-medical-card` repository on 2026-12-12: branch `finish-feeding-allowlist` off `8905b20`, `master` fast-forwarded to `8d7d52b` and pushed to origin. The gate and the Task 7 smoke run were re-verified on the real checkout — see the Execution record at the end. **Task 8 (deploy to the host, register the terminal's token) is pending**: it is the owner's step. Plan D has not been through the review swarm; the open questions below remain for the owner.
+
 > **Spec:** docs/plans/2026-12-09-baby-terminal-spec.md (§3.1 trust, §3.4 allowlist, §4.2 `medical.finish_feeding`, §4.3 per-token allowlist, §4.4 open-entity definitions, §5.1 identity, §9 deploy; acceptance items S-15..S-20)
 > **PRD:** docs/prd/index.md (P1, P2, C2, C3, C9)
 > **For agents:** Use team-dev (parallel) or sdd (sequential) to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Follow the `tdd` skill: red, green, refactor. Every code task has a red step (verified against its parent commit) and a mutation step that proves the new tests can fail for the right reason.
@@ -3031,3 +3033,29 @@ Check out the previous `master` commit locally and run `./scripts/deploy.sh` aga
 - The middleware after both the tool (its allowlist names it) and the HTTP layer (its tests need `TokenInfo`).
 - Wiring last, so every intermediate commit runs with Miranda's single token exactly as today: T5's adapter keeps `default` with files access, and no `RestrictTools` runs before T7.
 - Deploy only by the owner.
+
+---
+
+## Execution record
+
+Executed on 2026-12-12 in the **real** `miranda-medical-card` checkout (not a scratch clone): `git am` of the seven patches from `2026-12-12-plan-d-patches/` onto a new branch `finish-feeding-allowlist` off `master` `8905b20`. All seven applied cleanly; the commit messages and trailers are the patches'. The task-to-commit mapping (scratch commits are the ones the plan's code blocks were copied from):
+
+| Task | Scratch commit | Real commit |
+|---|---|---|
+| T1 storage.Finish | `4b54f8e` | `fbc95d9` |
+| T2 pipeline.FinishFeeding | `bcbffbc` | `96d47e8` |
+| T3 medical.finish_feeding | `b2e6ec4` | `cb08913` |
+| T4 config auth.tokens | `a73b56f` | `f0cf0df` |
+| T5 httpserver callers | `4f36c32` | `f2f60c5` |
+| T6 mcpserver.RestrictTools | `984de3f` | `17df9e0` |
+| T7 main wiring + docs | `61a9ad5` | `8d7d52b` |
+
+**Verification on the real checkout** (sibling `miranda-llm` at `5b09833`, the same gitignored `go.work`, local go1.27.3):
+- **Gate (G) at the tip `8d7d52b`**, changed files measured against `8905b20` (17 Go files): gofmt and goimports clean; `go build ./...` and `go vet ./...` pass; `golangci-lint run --new-from-rev=8905b20 ./...` → `0 issues.`; `go test ./... -race` → every package `ok`; `GOWORK=off go mod tidy -diff` empty.
+- **Task 7 Step 8 final checks:** whole-repo `golangci-lint run ./...` → `12 issues:` (all pre-existing, as at the base); `gofmt -l .` and `goimports -l .` list only the 3 pre-existing files (T4 fixed `internal/config/config.go` as planned); `GOWORK=off go build ./... && GOWORK=off go test ./...` clean; `govulncheck ./...` → "affected by 17 vulnerabilities", the same as at `8905b20`; `git diff --stat 8905b20 -- go.mod go.sum` empty.
+- **Task 7 Step 7 smoke run re-executed on this checkout** (loopback `127.0.0.1:18791`, throwaway tokens, throwaway `/tmp/mc-smoke`, removed afterwards). Every check in the step's table matched: start-up `callers="[default baby-terminal]"`; the terminal's `tools/list` is exactly `medical.finish_feeding`, `medical.list_feedings`, `medical.log_feeding`; `medical.ask` as the terminal → `IsError` with `{"code":"FORBIDDEN_TOOL","message":"tool \"medical.ask\" is not allowed for this token"}` and the log line `WARN … caller=baby-terminal tool=medical.ask`; `log_feeding` (breast left, started 20 min ago) then `finish_feeding {userId: mom, subjectId: kid}` → `leftMinutes: 20`, `endedAt` set, same `feedingId`; a second `finish_feeding` → `INVALID_FEEDING … no open feeding started in the last 4h0m0s …`; `GET /files/x` → `403` with the terminal's token, `404` with Miranda's; the terminal's session id with Miranda's token → `403`; no token → `401`; no `smoke-` token value anywhere in the log.
+- The per-task **red and mutation steps were not re-run** on the real checkout: they were verified in the scratch execution and replay that the patch series records (see the patches' README and each task's Step 2/5).
+
+**Merge:** `master` fast-forwarded `8905b20..8d7d52b` and pushed to origin (owner-approved, 2026-12-12). The branch `finish-feeding-allowlist` is kept at the same tip.
+
+**Not executed:** Task 8 (owner/controller) — the live deploy, the pre-deploy backup, the live-model check of `finish_feeding`, and the registration of the baby terminal's token. The open questions above (decisions 1/2/4, an ADR 014, an `open` flag on `list_feedings`, the dependency bump for the 17 govulncheck findings) are still the owner's to answer; the shipped code implements the decisions as written in this plan.
