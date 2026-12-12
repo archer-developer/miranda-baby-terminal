@@ -7,11 +7,33 @@ import { isSupported, loginWithPasskey, loginWithPassword, rememberPasswordLogin
 
 const errorEl = document.getElementById("login-error");
 const biometricBtn = document.getElementById("biometric-login");
+const biometricSection = document.getElementById("biometric-section");
 const passwordForm = document.getElementById("password-form");
 const passwordSection = document.getElementById("password-section");
-const passwordDivider = document.getElementById("password-divider");
 const passwordToggle = document.getElementById("password-toggle-link");
+const biometricToggle = document.getElementById("biometric-toggle-link");
 const submitBtn = document.getElementById("login-submit");
+
+// One method visible at a time (Miranda's login pattern); the pre-paint
+// inline script in login.html applies the same layout before first paint —
+// keep the two in sync by hand.
+function showPassword() {
+  if (biometricSection) biometricSection.hidden = true;
+  passwordSection.hidden = false;
+  if (passwordToggle) passwordToggle.hidden = true;
+  if (biometricToggle) biometricToggle.hidden = false;
+  document.getElementById("username")?.focus();
+}
+
+function showBiometric() {
+  passwordSection.hidden = true;
+  if (biometricSection) biometricSection.hidden = false;
+  if (biometricToggle) biometricToggle.hidden = true;
+  if (passwordToggle) passwordToggle.hidden = false;
+}
+
+passwordToggle?.addEventListener("click", showPassword);
+biometricToggle?.addEventListener("click", showBiometric);
 
 function showError(text) {
   errorEl.textContent = text;
@@ -61,15 +83,6 @@ if (passwordForm) {
 
 if (biometricBtn && isSupported()) {
   biometricBtn.hidden = false;
-
-  if (passwordToggle) {
-    passwordToggle.addEventListener("click", () => {
-      passwordSection.hidden = false;
-      if (passwordDivider) passwordDivider.hidden = false;
-      passwordToggle.hidden = true;
-      document.getElementById("username")?.focus();
-    });
-  }
 
   biometricBtn.addEventListener("click", async () => {
     hideError();

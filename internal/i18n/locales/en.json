@@ -5,7 +5,6 @@
   "login_expired": "Your session expired. Sign in again.",
   "login_biometric_button": "Sign in with biometrics",
   "login_biometric_hint": "Fingerprint or Face ID — same as Miranda",
-  "login_or_divider": "or",
   "login_username_label": "Username",
   "login_password_label": "Password",
   "login_button": "Sign in",

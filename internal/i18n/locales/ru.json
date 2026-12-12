@@ -5,7 +5,6 @@
   "login_expired": "Сессия истекла. Войдите снова.",
   "login_biometric_button": "Войти по биометрии",
   "login_biometric_hint": "Отпечаток или Face ID — как в Миранде",
-  "login_or_divider": "или",
   "login_username_label": "Имя пользователя",
   "login_password_label": "Пароль",
   "login_button": "Войти",

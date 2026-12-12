@@ -49,17 +49,16 @@
       <div id="login-error" role="alert" class="mb-5 hidden rounded-lg border border-(--color-danger-border) bg-(--color-danger-bg) px-3.5 py-3 text-sm text-(--color-danger-text)"></div>
 
       {{if .WebAuthnEnabled}}
-      <button id="biometric-login" type="button" hidden
-              class="flex w-full items-center justify-center gap-2 rounded-xl bg-(--color-accent) px-3.5 py-3.5 text-base font-medium text-(--color-on-accent) transition-colors hover:bg-(--color-accent-hover) focus-visible:outline-none active:bg-(--color-accent-active)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true"><circle cx="7" cy="15" r="4"/><path d="M9.5 12.5 20 2"/><path d="M17 5l3 3"/><path d="M14 8l2.5 2.5"/></svg>
-        {{.Strings.login_biometric_button}}
-      </button>
-      <p id="biometric-hint" class="mt-2 hidden text-center text-xs text-(--color-text-faint)">{{.Strings.login_biometric_hint}}</p>
-
-      <div id="password-divider" class="my-5 flex items-center gap-3 text-xs text-(--color-text-faint)">
-        <span class="h-px flex-1 bg-(--color-border)"></span>
-        {{.Strings.login_or_divider}}
-        <span class="h-px flex-1 bg-(--color-border)"></span>
+      <!-- One method at a time (Miranda's login pattern): the pre-paint
+           script below picks the leading method from the remembered last
+           login; the toggle links switch between the two. -->
+      <div id="biometric-section">
+        <button id="biometric-login" type="button" hidden
+                class="flex w-full items-center justify-center gap-2 rounded-xl bg-(--color-accent) px-3.5 py-3.5 text-base font-medium text-(--color-on-accent) transition-colors hover:bg-(--color-accent-hover) focus-visible:outline-none active:bg-(--color-accent-active)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true"><circle cx="7" cy="15" r="4"/><path d="M9.5 12.5 20 2"/><path d="M17 5l3 3"/><path d="M14 8l2.5 2.5"/></svg>
+          {{.Strings.login_biometric_button}}
+        </button>
+        <p id="biometric-hint" class="mt-2 hidden text-center text-xs text-(--color-text-faint)">{{.Strings.login_biometric_hint}}</p>
       </div>
       {{end}}
 
@@ -87,23 +86,31 @@
               class="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-(--color-border-strong) px-3.5 py-2.5 text-sm font-medium text-(--color-text) transition-colors hover:border-(--color-text-faint) hover:bg-(--color-surface-2)/60 focus-visible:outline-none">
         {{.Strings.login_use_password}}
       </button>
+      <button id="biometric-toggle-link" type="button" hidden
+              class="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-(--color-border-strong) px-3.5 py-2.5 text-sm font-medium text-(--color-text) transition-colors hover:border-(--color-text-faint) hover:bg-(--color-surface-2)/60 focus-visible:outline-none">
+        {{.Strings.login_biometric_button}}
+      </button>
 
       <script>
-        // Passwordless-first layout, applied before first paint (a deferred
-        // module would flash the expanded form for a frame). Mirrors
-        // login.js's constants — keep in sync by hand.
+        // One-method layout, applied before first paint (a deferred module
+        // would flash the wrong view for a frame). Mirrors login.js's
+        // showPassword/showBiometric — keep in sync by hand. The remembered
+        // method leads; ?expired=1 says nothing about the preferred method,
+        // so it never overrides the memory (Miranda's reasoning).
         (function () {
           var supported = typeof window.PublicKeyCredential !== "undefined";
+          if (!supported) return; // password-only markup is the default
           var biometricBtn = document.getElementById("biometric-login");
-          if (!supported) return;
           biometricBtn.hidden = false;
           document.getElementById("biometric-hint").hidden = false;
 
           var lastMethod = null;
           try { lastMethod = localStorage.getItem("baby-terminal-last-login-method"); } catch (e) {}
-          if (lastMethod === "passkey") {
+          if (lastMethod === "password") {
+            document.getElementById("biometric-section").hidden = true;
+            document.getElementById("biometric-toggle-link").hidden = false;
+          } else {
             document.getElementById("password-section").hidden = true;
-            document.getElementById("password-divider").hidden = true;
             document.getElementById("password-toggle-link").hidden = false;
           }
         })();
