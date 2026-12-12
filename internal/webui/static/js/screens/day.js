@@ -210,7 +210,10 @@ function entryList(day, isToday) {
   if (day.entries.length === 0) {
     return `<p class="mt-3 rounded-xl border border-dashed border-(--color-border) px-4 py-6 text-center text-sm text-(--color-text-faint)">${t("day_no_entries")}</p>`;
   }
-  const rows = day.entries.map((e) => `
+  // Newest first (owner decision 2026-12-13): with Today above Yesterday,
+  // the two blocks read as one continuous newest→oldest list. The API
+  // stays chronological per spec §5.4; the display order is reversed here.
+  const rows = [...day.entries].reverse().map((e) => `
     <button type="button" data-entry="${esc(e.id)}" data-day="${isToday ? "today" : "yesterday"}"
             class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-(--color-surface-2)">
       <span class="w-12 shrink-0 text-xs tabular-nums text-(--color-text-faint)">${fmtTime(e.startedAt)}</span>
