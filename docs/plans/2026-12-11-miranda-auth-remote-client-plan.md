@@ -1,11 +1,15 @@
 # Miranda Talks to miranda-auth Implementation Plan (Plan C)
 
+> **Status: EXECUTED.** Part 1 merged at `b468ab2` on 2026-12-12; cutover to remote mode on 2026-12-12 (Task 12, Task 13a, Task 13b); Part 2 merged and deployed at `770c0d1` on 2026-12-12. Still **pending** the owner's sign-off: the retention cleanup of Task 18 Step 7. See "Execution record (Part 2)" before the Review log.
+>
+> **Source of truth:** where this plan's Part 2 code blocks (Tasks 14–18) differ from the Miranda commits, the commits listed in the Execution record (Part 2) are the source of truth, not the code blocks below.
+
 > **Spec:** docs/plans/2026-12-09-miranda-auth-extraction-plan.md (§3 call sites, §4.1–§4.4 contract and client behaviour, §5 Phases 3, 4 and 5, §5.2 relay shapes). This plan covers Phase 3 (remote client), Phase 4 (cutover) and Phase 5 (removing the local implementation).
 > **Builds on:** Plan B, docs/plans/2026-12-11-miranda-auth-interfaces-plan.md (merged at `9d8fa5d`; Miranda `master` is now `f831f67`, which adds only a dependency and toolchain bump so that `make check`, govulncheck included, passes); Plan A, docs/plans/2026-12-10-miranda-auth-service-plan.md (miranda-auth `master` at `abc9bb7`, deployed).
 > **PRD:** docs/prd/index.md
 > **For agents:** Use team-dev (parallel) or sdd (sequential) to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Follow the `tdd` skill: red, green, refactor. Task 15 (tests only) and Task 9's relay rows pass on first run (Task 9's login-cap test fails first); each has a mutation or a with/without-binary step that proves it can fail.
 >
-> **GATE — read before executing.** The plan has two parts. **Part 1** (Tasks 1–12) adds the remote client, ships it with `auth.mode: local` (no behaviour change), and ends with the cutover runbook (Task 12, done by the owner on the host). **Part 2** (Tasks 13a–18) deletes the local implementation. **Executing agents stop after Task 11** (Task 12 is the owner's). Part 2 starts only after the owner has tested remote mode on the server and **explicitly confirmed** it in writing; there is no soak period (owner decision, 2026-12-11). After Part 2, flipping `auth.mode` back to `local` is impossible: rollback means redeploying the release tagged in Task 13a.
+> **GATE (historical: opened and passed on 2026-12-12; the gate text is kept as it was written).** The plan has two parts. **Part 1** (Tasks 1–12) adds the remote client, ships it with `auth.mode: local` (no behaviour change), and ends with the cutover runbook (Task 12, done by the owner on the host). **Part 2** (Tasks 13a–18) deletes the local implementation. **Executing agents stop after Task 11** (Task 12 is the owner's; done). Part 2 starts only after the owner has tested remote mode on the server and **explicitly confirmed** it in writing; there is no soak period (owner decision, 2026-12-11). Done: the owner confirmed and Part 2 was executed on 2026-12-12. After Part 2, flipping `auth.mode` back to `local` is impossible: rollback means redeploying the release tagged in Task 13a.
 
 **Goal:** Miranda delegates passwords, passkeys, login sessions and key release to miranda-auth over pinned HTTPS (`auth.mode: remote`), the household's data moves over in a scripted cutover with a tested rollback, and, once the owner confirms, Miranda's in-process implementation is deleted.
 
@@ -5861,7 +5865,7 @@ git commit -m "Document auth.mode remote" -m "Co-Authored-By: Claude Opus 5.5 <n
 
 **Dependencies:** Tasks 1–11 merged to Miranda `master` (Step 2 deploys them).
 
-**Who:** the owner. Executing agents stop before this task. Every command runs on the host as the services' user (`ssh <SSH_LOGIN>`) unless marked "(local)". Placeholders only; real values are in the owner's own notes, never in this repository.
+**Who:** the owner. Executing agents stop before this task. (Executed on 2026-12-12; see the Execution record for the adaptations.) Every command runs on the host as the services' user (`ssh <SSH_LOGIN>`) unless marked "(local)". Placeholders only; real values are in the owner's own notes, never in this repository.
 
 **Why the databases are copied again:** the rehearsal (Plan A's README, First deploy steps 1–9) copied Miranda's `keyring.db` and `webauthn.db` into miranda-auth, but Miranda kept running in local mode afterwards, so those copies are **stale**: any passkey registered or key slot added since is missing from them. This runbook copies the current files over again, with both services stopped.
 
@@ -6145,13 +6149,13 @@ journalctl --user -u miranda --since "$since" --no-pager | grep -c 'msg=fatal'  
 
 - [ ] **Step 14: STOP — the gate**
 
-The owner uses Miranda in remote mode and confirms, in writing, that Part 2 may start. **Executing agents do not start Task 13a without that confirmation.**
+The owner uses Miranda in remote mode and confirms, in writing, that Part 2 may start. **Executing agents do not start Task 13a without that confirmation.** (Done: the confirmation was given and Task 13a ran on 2026-12-12.)
 
 ---
 
 # Part 2 — Phase 5: remove the local implementation (Tasks 13a–18)
 
-> **GATED.** Start only after the owner's explicit confirmation (Task 12 Step 14). After Task 18 is deployed, `auth.mode: local` no longer exists; the only way back is Task 13a Step 3: copying the databases back, restoring the pre-cutover config backup and redeploying the release tagged in Task 13a. Say so to the owner before merging.
+> **GATED (historical: the gate was passed and Part 2 is executed and deployed, 2026-12-12).** Start only after the owner's explicit confirmation (Task 12 Step 14). After Task 18 is deployed, `auth.mode: local` no longer exists; the only way back is Task 13a Step 3: copying the databases back, restoring the pre-cutover config backup and redeploying the release tagged in Task 13a. Say so to the owner before merging.
 
 Task 13 has two parts: **13a** (the rollback anchor: tag, binary copy, rollback notes; blocks Task 17) and **13b** (the owner deletes the local-auth keys from the production config; blocks Task 18 Step 5). Tasks 14 and 15 need only 13a; they delete nothing.
 
@@ -9785,7 +9789,7 @@ grep -rn -E '^[[:space:]]*(keyring|webauthn)_sqlite_path:' config/    # both und
 tar tzf "$(ls -t <BACKUP_DIR>/miranda-*.tar.gz | head -1)" | grep -cE '(^|/)(keyring|webauthn)\.db$'    # must print 2
 ```
 
-- [ ] **Step 7: Sign-off and retention cleanup (the owner)**
+- [ ] **Step 7: Sign-off and retention cleanup (the owner)** — **PENDING the owner's sign-off** (not done as of 2026-12-12; rule: not before several days of normal operation in remote mode)
 
 When the owner is satisfied with Part 2 in production, the owner signs off in writing. Only then:
 - Remove Miranda's own stale `<MIRANDA_DIR>/data/keyring.db` and `webauthn.db` (and any `-journal` next to them): copies of the keyring as of the cutover, which nothing reads any more (the storage paths point at miranda-auth's files). `rm -f <MIRANDA_DIR>/data/keyring.db* <MIRANDA_DIR>/data/webauthn.db*`; on an SSD `shred` gives no real guarantee, so rely on the disk's encryption where it has one. Never start a local-mode Miranda against new, empty paths afterwards: its keyring would start from nothing.
@@ -9798,7 +9802,7 @@ Deleting `~/precutover-<ts>` ends every rollback to local mode: it is the only l
 ## Decisions taken
 
 Owner decisions (2026-12-11):
-- **Phase 5 is in this plan, without a soak period**, gated on the owner's explicit confirmation after testing remote mode on the server (header, Task 12 Step 14, Part 2 banner).
+- **Phase 5 is in this plan, without a soak period** (executed 2026-12-12), gated on the owner's explicit confirmation after testing remote mode on the server (header, Task 12 Step 14, Part 2 banner).
 - **Rollback after Phase 5** is redeploying the tagged release (`miranda-last-local-auth`, Task 13a) plus the config backup and copying the databases back, not a config flip.
 
 Decisions taken in this plan (each can be revisited in review):
@@ -9875,6 +9879,48 @@ The owner's answers to the open questions of the first draft, numbered as those 
 **Hygiene:** `errors.AsType` (Go 1.26) where an error's type is read (`handleLoginSubmit`); no `go.mod`/`go.sum` change in Part 1; in Part 2 only the go-webauthn lines (and the indirect modules only it needed) leave `go.mod`/`go.sum`, nothing is added or bumped; deferred closes use `defer func() { _ = x.Close() }()`; `bodyclose` is satisfied (`//nolint:bodyclose` only where the WebSocket dial's response is closed later, as in the existing tests); every commit was gofmt/goimports-clean and lint-clean in the scratch run.
 
 **Size:** 18 tasks, Task 13 in two parts (Tasks 12 and 13b are the owner's alone), under the ~25 limit. The largest are T17 (~4,800 deleted lines, ~200 changed) and T15 (~250 changed lines in tests).
+
+## Execution record (Part 2)
+
+Executed on Miranda `master` on 2026-12-12 (repository `miranda`); the cutover (Task 12) and Tasks 13a/13b ran the same day and Part 2 was deployed at `770c0d1`. The tag `miranda-last-local-auth` points at `b468ab2` (Part 1's tip, the last release that still has the local implementation). Where the code blocks of Tasks 14-18 above differ from these commits, the commits win. Each row's follow-up is what it changed relative to the plan's text for that task, read from `git show`.
+
+| Task | Commits | Follow-up relative to the plan |
+|---|---|---|
+| 13a | tag `miranda-last-local-auth` -> `b468ab2` | The tag only; no code change. |
+| 14 | `f8bcc9a`, follow-up `4995806` | `4995806` adds `TestUnwrap_GoldenVectorFromTheKeyringEra` to `internal/oauth2/crypto_test.go`: a vector produced by the keyring-era `Wrap`, never to be regenerated, so a self-consistent change to `wrap`/`unwrap` fails there instead of on tokens already in `data/oauth.db`. It survives Task 17 (that commit only rewords its comment). |
+| 15 | `68e0ec6`, follow-up `d877a16` | `d877a16` makes the characterization helpers strict: `valid(t, ...)` and `keyUnlocked(t, ...)` fail the test on any error except `ErrInvalidSession` / `ErrKeyLocked` respectively, so an outage can no longer make a negative assertion pass; adds two authtest tests (`TestServer_CreatedUserHasNoPassword`: a `Create`d user logs in with neither `""` nor a password and has a locked key; `TestServer_CreateRejectsAnEmptyUsername`: `Create("")` is an error); the header comment now names the edges "E1, E2, E6, E7". |
+| 16 | `756922d`, follow-up `ae0c313` | `ae0c313` adds the assertion `sessions.Live(token)` is true before the logout in `webui_test.go`, and three relay cases in `relay_test.go` that need no real binary: `login/finish` without a `ceremonyId` is 400 `missing ceremonyId` and sends no request; a `register/finish` service error (`REGISTRATION_FAILED`) is 400 `registration failed: m`; `DELETE /api/webauthn/credentials/!!` (not base64url) is 400 `invalid credential id` and sends no request. |
+| 17 | `3cfa70e` | The deletion (75 files, `go.mod`/`go.sum` only lose lines). Beyond the plan: extra config tests (`TestDefault_AuthIsRemoteOnLoopback`, `TestLoad_AuthLocalModeWasRemoved`, `TestLoad_ConfigWithoutTheRemovedAuthKeys`, `TestLoad_LeftoverRemovedAuthKeysAreIgnored`, `TestLoad_ProductionShapedConfig`, helper `loadDir`) in `internal/config/auth_config_test.go`; comment-only deviations in `internal/webui/webui.go`, the JS files and the login template, `config/config.yaml.dist`, `internal/config/config.go` and `internal/oauth2/crypto_test.go` (the golden vector's comment now says "the former internal/keyring's Wrap"). |
+| 18 | `71bf215`, follow-up `770c0d1` | See below. |
+
+**Task 18, `71bf215`** (README, `docs/adr/auth-service.md`, `docs/adr/encryption.md`, `docs/adr/oauth2-layer.md`, `internal/mcp/CLAUDE.md`, `internal/notify/CLAUDE.md`, plus `internal/schedule/CLAUDE.md`, `internal/backup/backup.go`, `internal/config/config.go`). The commit message is only a subject line; the corrections below were found by diffing the plan's Task 18 text against the commit. Statements of the plan's text that were false for the code and were corrected:
+- the ADR said the client "pins" the certificate; it trusts only `auth.ca_cert`, with `auth.cert_sha256` an optional extra pin, and `auth.token_env` defaults to `MIRANDA_AUTH_CLIENT_TOKEN`;
+- the introspection cache entry lives 60 s or until the session expires, if sooner, and `Logout` evicts before and after its call (not only first);
+- the outage banner reads "sign-in service is unavailable", not "auth service unavailable";
+- `RATE_LIMITED` is shown on the login page as "too many failed sign-in attempts, try again in N min";
+- `keys.lock_on_expiry` is `true` in miranda-auth's built-in default (production sets `false`);
+- the rate limits refuse (not "lock") password logins in a sliding 15-minute window, `per_client_global_max` is 50 as shipped and 10 in this deployment, and a miranda-auth restart clears the counts;
+- a miranda-auth restart also ends every session; a Miranda restart locks nothing;
+- the start-up warning for a storage path, and the fact that miranda-auth's own `config/config.yaml` and `.env` are not in the archive, are stated in the ADR; the README gets `mkdir -m 700 /tmp/restore`, restores miranda-auth's two databases with `install -m 600` and `chmod 700`, and says the archive's `keyring.db`/`webauthn.db` are miranda-auth's;
+- the rollback paragraph names the real procedure (copy the databases back with `cmp` and `integrity_check`, restore the config directory, redeploy the tagged release, check the journal no longer shows `auth: using miranda-auth`, only then disable miranda-auth) instead of "redeploy that release".
+Extra stale-comment fixes: `internal/config/config.go` (two comments that cited `WebAuthnSQLitePath`), `internal/backup/backup.go` (the `sources` comment), `internal/notify/CLAUDE.md`, and `internal/schedule/CLAUDE.md` (it still named WebAuthn as an opt-in feature).
+
+**Task 18, `770c0d1`** (six accuracy fixes D1-D6 from the final review; the commit message is a subject line only, so the D numbers are the order of the diff's fixes, not labels taken from the commit):
+- D1 `README.md`: a paragraph that the archive does not hold miranda-auth's certificate (`data/tls/cert.pem`, `key.pem`) nor Miranda's copy (`auth.ca_cert`), and that on a new host `auth.ca_cert` and `auth.cert_sha256` stop matching unless the certificate is kept with the off-server copy or the new `cert.pem` is copied over and the pin updated.
+- D2 `docs/adr/auth-service.md`: the outage text is precise about the banner: status `502` when the login page's own session check or `GET /v1/info` fails, status `200` after a password login redirected to `?error=unavailable`, and a normal page for a visit without a cookie while `Info` is still cached (60 s).
+- D3 `docs/adr/auth-service.md`: after a miranda-auth restart a user's encrypted tool calls go out without the key (an encryption-aware server such as the diary rejects them; only an outage stops the dispatch), and Miranda's 60 s cache can still accept a cookie miranda-auth no longer knows.
+- D4 `docs/adr/auth-service.md`, `cmd/miranda/auth_wiring.go`: the start-up warning is `os.Stat`-based ("cannot stat", e.g. a directory Miranda's user may not search); a file that exists but is unreadable passes it and the backup then fails loudly at `VACUUM INTO`.
+- D5 `docs/adr/encryption.md`, `config/config.yaml.dist`: with miranda-auth's default `keys.lock_on_expiry: true` the expiry of the last key-bearing session also locks the key; `oauth.db` (not `keyring.db`) is the one encrypted under `OAUTH_MASTER_KEY` in `.env`.
+- D6 `docs/adr/encryption.md`: `WebAuthnEnabled` comes from miranda-auth's `webauthn.enabled`.
+
+**Production facts (no hosts, paths or secrets).** The cutover ran with the runbook (Task 12) as written, with these adaptations that other owners must know:
+- The live host has no `sqlite3` CLI. `python3`'s `sqlite3` module was used for the `integrity_check` and the archive/live/stale comparisons (Steps 5, 11 and 13 use `sqlite3` in this plan).
+- The live Miranda config directory had no `config.yaml`. A new `auth.yaml` holds the `auth:` and `storage:` sections; `webauthn.yaml` was deleted in Task 13b.
+- `login_rate_limit.per_client_global_max: 10` was added to miranda-auth's config (Task 12 Step 6, owner decision 8).
+- The off-server copy of miranda-auth's `config/config.yaml` and `.env` was made (Task 12 Step 7).
+Placeholders for every real value stay `<MIRANDA_HOST>`, `<SSH_LOGIN>`, `<MIRANDA_DIR>`, `<MIRANDA_AUTH_DIR>`.
+
+**Pending (owner):** Task 18 Step 7, the retention cleanup: deleting Miranda's stale `<MIRANDA_DIR>/data/keyring.db` and `webauthn.db`, and later the pre-cutover backups (`~/precutover-<ts>` and the other safety copies). It awaits the owner's sign-off, **not before several days of normal operation** in remote mode. Until then the rollback in Task 13a Step 3 still has everything it needs.
 
 ## Review log
 
