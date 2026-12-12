@@ -1,10 +1,10 @@
 # Spec: Miranda Baby Terminal (MVP)
 
-> **PRD:** docs/prd/index.md
+> **PRD:** ../prd/index.md
 > **PRD rev:** initial (no revision marker)
-> **Depends on:**
-> - docs/plans/2026-12-09-miranda-auth-extraction-plan.md (must ship first)
-> - the medical-card changes in §4.2 (must ship first)
+> **Depends on:** (both shipped 2026-12-12)
+> - miranda-auth extraction — executed; plan archived at `miranda-auth/docs/plans/archive/2026-12-09-miranda-auth-extraction-plan.md`, decisions in `miranda-auth/docs/adr/001–003` (sibling repos)
+> - the medical-card changes in §4.2 — shipped; `miranda-medical-card/docs/adr/014-finish-feeding-and-per-token-allowlist.md` (sibling repo)
 >
 > **Tier:** Full
 > **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place.
