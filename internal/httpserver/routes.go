@@ -4,8 +4,18 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/archer-developer/miranda-baby-terminal/internal/i18n"
 	"github.com/archer-developer/miranda-baby-terminal/internal/journal"
 )
+
+// cookieValue reads a request cookie, empty when absent.
+func cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
 
 // Data routes (spec §3.2). Every handler binds identity server-side:
 // userId is the introspected session username, subjectId the resolved
@@ -14,6 +24,8 @@ import (
 
 func (s *Server) registerDataRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/state", s.requireSession(s.handleState))
+	mux.HandleFunc("GET /api/days", s.requireSession(s.handleDays))
+	mux.HandleFunc("GET /api/medcard", s.requireSession(s.handleMedcard))
 	mux.HandleFunc("POST /api/feedings/start", s.requireSession(s.handleFeedingStart))
 	mux.HandleFunc("POST /api/feedings/finish", s.requireSession(s.handleFeedingFinish))
 	mux.HandleFunc("POST /api/feedings", s.requireSession(s.handleFeedingInstant))
@@ -50,6 +62,25 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleDays(w http.ResponseWriter, r *http.Request) {
+	sess, _ := sessionFromCtx(r.Context())
+	child, apiErr := s.resolveChild(r)
+	if apiErr != nil {
+		writeError(w, apiErr.status, apiErr.code, apiErr.message)
+		return
+	}
+
+	// Entry summaries are localized server-side from the shared catalog;
+	// the language is the device cookie, else Accept-Language, else ru.
+	lang := i18n.Resolve(cookieValue(r, i18n.LangCookie), r.Header.Get("Accept-Language"))
+	days, err := journal.FetchDays(r.Context(), s.card, sess.User.Username, child, time.Now(), i18n.Strings(lang))
+	if err != nil {
+		writeCardError(w, err, false)
+		return
+	}
+	writeJSON(w, http.StatusOK, days)
 }
 
 func (s *Server) handleFeedingStart(w http.ResponseWriter, r *http.Request) {

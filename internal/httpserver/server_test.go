@@ -277,6 +277,32 @@ func (f *fakeCard) handler() http.Handler {
 		})
 	}
 
+	add("medical.profile", func(map[string]any) (*mcp.CallToolResult, error) {
+		return structured(map[string]any{
+			"patient":         map[string]any{"name": "Малыш", "birthDate": "2026-01-01"},
+			"activeDiagnoses": []any{},
+			"allergies":       []any{},
+			"vaccinations":    []any{},
+		})
+	})
+	add("medical.planned_actions", func(map[string]any) (*mcp.CallToolResult, error) {
+		return structured(map[string]any{"actions": []any{
+			map[string]any{"plannedActionId": "plan1", "type": "vaccination", "description": "АКДС", "dueDateFrom": "2026-12-20", "overdue": false, "status": "pending"},
+		}})
+	})
+	add("medical.list_vital_signs", func(args map[string]any) (*mcp.CallToolResult, error) {
+		f.mu.Lock()
+		seeded := f.lists["medical.list_vital_signs"]
+		f.mu.Unlock()
+		entries := []any{}
+		for _, e := range seeded {
+			if m, ok := e.(map[string]any); ok && m["type"] == args["type"] {
+				entries = append(entries, m)
+			}
+		}
+		return structured(map[string]any{"entries": entries, "truncated": false})
+	})
+
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 }
 
