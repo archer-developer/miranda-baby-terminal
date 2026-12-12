@@ -8,9 +8,11 @@ and medical card. Part of the Miranda family; the product requirements are
 Family-wide rules: the workspace `STANDARDS.md` (synced copy in this repo)
 and `miranda-service-skeleton`'s CLAUDE.md.
 
-**Current state:** bootstrap increment — config (§9), logging (§5.8),
-`/healthz`. The route tree (§3.2), `internal/authclient`, `internal/mcpclient`,
-the day/state logic and the PWA land incrementally against the spec.
+**Current state:** implemented, pre-deploy — the full §3.2 API (auth
+relays, session middleware, state/days/medcard/journal routes) and the PWA
+(login, main screen with sheets and undo, Day, Medical card, Settings;
+en/be/ru). Remaining: owner sign-offs (Plan C retention cleanup; Plan D
+terminal-token registration at deploy) and the first deploy itself.
 
 ## Conventions
 
@@ -58,14 +60,25 @@ Browser PWA ──HTTPS, cookie──▶ this backend ──HTTPS, client token�
   child selection, the spec's error mapping (USER_NOT_FOUND → 403 NO_ACCESS;
   INVALID_* on state routes → 409 STATE_CONFLICT with details.cause;
   upstream down → 502; auth down → 502 AUTH_UNAVAILABLE, never 401).
-- `internal/authclient` (next) — miranda-auth relay: password/passkey login,
-  introspect with ≤60 s cache + logout eviction, pinned TLS.
-- `internal/mcpclient` (next) — go-sdk StreamableClientTransport, the §3.4
-  allowlist, typed StructuredContent decoding, 10 s per-call timeout.
-- `internal/state`, `internal/days` (next) — open-entity definitions (§4.4)
-  and deterministic DayStats (§5.4, ported from the card's ask providers).
-- `static/`, templates (next) — the PWA: hash router, bottom tab bar, sheets,
-  undo toasts, i18n; Tailwind v4 standalone CLI via `make css` (no Node).
+- `internal/authclient` — miranda-auth relay: password/passkey login,
+  introspect with ≤60 s cache + generation-counter eviction, Info (60 s
+  cache), pinned TLS.
+- `internal/mcpclient` — go-sdk StreamableClientTransport, the §3.4
+  allowlist enforced before any network call, typed StructuredContent
+  decoding, 10 s per-call timeout, lazy reconnect (never replays a write).
+- `internal/journal` — typed card entries, card-local ↔ RFC 3339 conversion,
+  open-entity state (§4.4) and deterministic DayStats (§5.4, ported from the
+  card's ask providers: overlap split, count/longest by start day, open
+  sleep capped at 16 h, stale adds nothing).
+- `internal/i18n` — the en/be/ru catalog (embedded JSON, Miranda's
+  structure): Go templates, day-entry summaries and the browser share one
+  source; default ru, cookie → Accept-Language → fallback (S-68).
+- `internal/webui` — the PWA shells and static assets: content-hashed
+  `/static/v<hash>/**`, network-only `/sw.js`, manifest, `/set-lang`;
+  vanilla ES modules under `static/js/` (hash router, tab bar, api/store
+  with coalescing, sheets/dialogs/toasts, undo §5.9, client-log batching);
+  Tailwind v4 standalone CLI via `make css` (no Node), `styles.css`
+  committed for go:embed.
 
 ## Testing
 
@@ -84,9 +97,9 @@ framework.
 
 Production: `http_addr: 127.0.0.1:8796`, `tls.enabled: false`, behind the
 host's Nginx at `https://baby.<MIRANDA_HOST>` (a subdomain of Miranda's
-rp_id, so existing passkeys work). `scripts/deploy.sh` (skeleton pattern,
-lands with the frontend increment) requires `MIRANDA_DEPLOY_HOST` and never
-touches host-side config/.env/data/logs. First deploy: register client
+rp_id, so existing passkeys work). `scripts/deploy.sh` (skeleton pattern)
+requires `MIRANDA_DEPLOY_HOST`, builds CSS first and never touches
+host-side config/.env/data/logs. First deploy: register client
 `baby-terminal` in miranda-auth and the terminal token in the card's
 `auth.tokens[]` (deferred until deploy — Plan D Task 8 Step 4); check every
 parent's auth username equals a card `users[].id` and each child's timezone
