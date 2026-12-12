@@ -77,8 +77,8 @@ func ComputeState(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now time
 	}
 
 	for _, s := range sleeps {
-		if !s.Open && s.EndedAt == "" {
-			continue
+		if s.EndedAt != "" {
+			continue // a closed sleep is never open — skip it, keep scanning
 		}
 		started, err := ParseCardTime(s.StartedAt, loc)
 		if err != nil {

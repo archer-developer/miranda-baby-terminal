@@ -132,6 +132,34 @@ func TestComputeState_StaleSleep(t *testing.T) {
 	assert.Equal(t, "stale", state.StaleSleep.SleepID)
 }
 
+func TestComputeState_ClosedSleepsAreNeverOpen(t *testing.T) {
+	loc := minsk(t)
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, loc)
+
+	// Live regression: the card's list output carries no "open" flag, so a
+	// closed sleep must be recognized by its endedAt alone — the newest
+	// closed sleep used to be reported as open and finish then 409'd.
+	closed := []Sleep{
+		{SleepID: "nap", Type: "nap", StartedAt: now.Add(-2 * time.Hour).Format(cardTimeLayout), EndedAt: now.Add(-1 * time.Hour).Format(cardTimeLayout)},
+		{SleepID: "night", Type: "night", StartedAt: now.Add(-20 * time.Hour).Format(cardTimeLayout), EndedAt: now.Add(-12 * time.Hour).Format(cardTimeLayout)},
+	}
+	state, err := ComputeState(nil, nil, closed, now, loc)
+	require.NoError(t, err)
+	assert.Nil(t, state.OpenSleep)
+	assert.Nil(t, state.StaleSleep)
+	assert.NotEmpty(t, state.LastSleepEnd)
+
+	// A closed sleep newer than the open one must not shadow it.
+	withOpen := append([]Sleep{
+		{SleepID: "closed-newer", Type: "nap", StartedAt: now.Add(-1 * time.Hour).Format(cardTimeLayout), EndedAt: now.Add(-30 * time.Minute).Format(cardTimeLayout)},
+	}, closed...)
+	withOpen = append(withOpen, Sleep{SleepID: "open-older", Type: "night", StartedAt: now.Add(-3 * time.Hour).Format(cardTimeLayout)})
+	state, err = ComputeState(nil, nil, withOpen, now, loc)
+	require.NoError(t, err)
+	require.NotNil(t, state.OpenSleep)
+	assert.Equal(t, "open-older", state.OpenSleep.SleepID)
+}
+
 func TestComputeState_LastFields(t *testing.T) {
 	loc := minsk(t)
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, loc)
