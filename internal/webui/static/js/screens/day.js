@@ -1,6 +1,7 @@
 // Day screen (P4, §7.3): "Сегодня" and "Вчера" as visually separate blocks,
-// each with summary cards (Еда / Сон / Подгузники), a 24-hour strip (sleep
-// bars, feeding dots, diaper ticks, now-line today) and the chronological
+// each with summary cards (Еда / Сон / Подгузники), a 24-hour strip (bars
+// for processes: sleep and timed feedings; dots for facts: instant
+// feedings and diapers; now-line today) and the chronological
 // entry list. Tapping an entry opens a detail sheet with "Удалить" and, for
 // an unfinished timed feeding, "Указать окончание" (§4.4). No swipe or
 // long-press gestures.
@@ -186,25 +187,44 @@ function sleepIntervals(day, isToday, otherDay) {
   return intervals;
 }
 
+// Shape encodes semantics (owner decision 2026-12-13): a process with a
+// duration is a bar, a one-off fact is a dot. Timed feedings with a known
+// end are bars; instant feedings (water/solids, endedAt == startedAt) and
+// unfinished ones are dots. Diapers are always dots.
+function feedingSpans(day) {
+  const spans = [];
+  const onDay = (iso) => localDate(iso) === day.date;
+  for (const e of day.entries) {
+    if (e.kind !== "feeding" || !e.endedAt || e.endedAt === e.startedAt) continue;
+    const start = onDay(e.startedAt) ? localMinutes(e.startedAt) : 0;
+    const end = onDay(e.endedAt) ? localMinutes(e.endedAt) : 1440;
+    spans.push([start, Math.max(end, start + 5)]);
+  }
+  return spans;
+}
+
 function strip(day, isToday, otherDay) {
   const pct = (min) => (Math.min(1440, Math.max(0, min)) / 1440) * 100;
   const bars = sleepIntervals(day, isToday, otherDay)
     .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
-  const dots = day.entries
-    .filter((e) => e.kind === "feeding")
-    .map((e) => `<div class="absolute top-[2.4rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+  const feedBars = feedingSpans(day)
+    .map(([a, b]) => `<div class="absolute top-[2rem] h-3 rounded-sm bg-(--color-feed)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
-  const ticks = day.entries
+  const dots = day.entries
+    .filter((e) => e.kind === "feeding" && !(e.endedAt && e.endedAt !== e.startedAt))
+    .map((e) => `<div class="absolute top-[2rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .join("");
+  const diaperDots = day.entries
     .filter((e) => e.kind === "diaper")
-    .map((e) => `<div class="absolute top-[2.1rem] h-[1.2rem] w-[0.3rem] -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[2.75rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const now = isToday
     ? `<div class="absolute inset-y-0 w-px bg-(--color-text)" style="left:${pct(localMinutes(new Date().toISOString()))}%"></div>`
     : "";
   return `
     <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-2 pt-2">
-      <div class="relative h-[3.6rem]">${bars}${dots}${ticks}${now}</div>
+      <div class="relative h-[3.6rem]">${bars}${feedBars}${dots}${diaperDots}${now}</div>
       <div class="flex justify-between text-[10px] tabular-nums text-(--color-text-faint)">
         <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
       </div>
@@ -212,16 +232,17 @@ function strip(day, isToday, otherDay) {
     </div>`;
 }
 
-// Legend swatches repeat the mark shapes (bar / dot / tick), so the chart
-// stays readable without relying on color alone.
+// Legend swatches repeat the mark shapes (bar = process, dot = fact), so
+// the chart stays readable without relying on color alone. Feeding shows
+// both: a timed feeding is a bar, an instant one a dot.
 function stripLegend() {
   const item = (swatch, label) =>
     `<span class="inline-flex items-center gap-1.5">${swatch}${label}</span>`;
   return `
     <div class="mt-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-(--color-text-muted)">
       ${item('<span class="h-2 w-4 rounded-sm bg-(--color-sleep)/70"></span>', t("kind.sleep"))}
-      ${item('<span class="h-2.5 w-2.5 rounded-full bg-(--color-feed)"></span>', t("kind.feeding"))}
-      ${item('<span class="h-3 w-1 rounded-full bg-(--color-diaper)"></span>', t("kind.diaper"))}
+      ${item('<span class="h-2 w-4 rounded-sm bg-(--color-feed)/70"></span><span class="h-2.5 w-2.5 rounded-full bg-(--color-feed)"></span>', t("kind.feeding"))}
+      ${item('<span class="h-2.5 w-2.5 rounded-full bg-(--color-diaper)"></span>', t("kind.diaper"))}
     </div>`;
 }
 
