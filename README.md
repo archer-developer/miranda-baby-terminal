@@ -12,6 +12,15 @@ This is a module of [Miranda](https://github.com/archer-developer/miranda) — a
 
 **Status: live** — deployed and in daily family use since 2026-12-12.
 
+## Screenshots
+
+| Main — one tap per event | Baby's day — the 24-hour strip |
+|:---:|:---:|
+| <img src="docs/screenshots/main.png" alt="Main screen: start feeding, change diaper, and an open sleep session with a live timer" width="320"> | <img src="docs/screenshots/day.png" alt="Baby's day screen: summary cards, the 24-hour sleep/feeding/diaper strip, and the entry list" width="320"> |
+| <img src="docs/screenshots/main-be.png" alt="Main screen in Belarusian: start feeding, change diaper, start sleep log" width="320"> | <img src="docs/screenshots/day-be.png" alt="Baby's day screen in Belarusian: summary cards, the 24-hour strip, and the entry list" width="320"> |
+
+The main screen keeps an open session (here — a sleep with a live timer) one tap away from finishing; the day screen shows totals, the shared sleep/feeding track with diaper dots, and the entry list. Dark theme; top row in English, bottom row in Belarusian — Russian is available too.
+
 ---
 
 ## What it can do
