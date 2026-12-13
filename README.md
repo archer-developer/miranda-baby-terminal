@@ -1,18 +1,49 @@
-# miranda-baby-terminal
+# Miranda Baby Terminal
 
-A phone-first installable PWA + Go backend for logging a baby's feedings,
-diapers and sleep with one tap — at night, without voice — and for seeing
-the child's day and medical card. Part of the [Miranda](../miranda) family.
+**A baby journal you can use half-asleep: one tap to log a feeding, a diaper or a sleep — and a clear picture of the child's day and health, on your phone.**
+
+This is a module of [Miranda](https://github.com/archer-developer/miranda) — a home voice assistant. At night, voice is the wrong tool: you don't want to talk to a speaker next to a sleeping baby. The terminal is the quiet path — an installable phone app (PWA) with a Go backend. It keeps no data of its own: every entry lands in [Miranda Medical Card](https://github.com/archer-developer/miranda-medical-card), the family health record, and the same entries are what Miranda answers questions about by voice.
+
+```
+   One tap at 3 a.m.                The terminal             The medical card
+   "feeding started"         ───▶   BFF + PWA   ───▶         the child's journals
+   phone / home screen       ◀──────────────────────────    day totals, growth
+```
+
+**Status: live** — deployed and in daily family use since 2026-12-12.
+
+---
+
+## What it can do
+
+### 🌙 Logging at night, without voice and without light
+Big buttons, a dark theme, and one tap per event: start a sleep or a feeding when it begins, finish it when it ends — the open session stays on the main screen until you close it. Instant events (a bottle, a diaper) are logged in a single tap. Mistakes are undone from a toast, not by digging through lists. Details — minutes per breast, millilitres, formula name, foods, stool — live in a bottom sheet that opens only when you want them.
+
+### 🍼 Every kind of feeding and every kind of diaper
+Breast (left, right or both, with minutes per side), expressed milk and formula (offered and eaten ml, formula name), water, and solids (foods, grams, "first time" flag). Diapers: wet, dirty, mixed, or a check that turned out dry — with stool colour and consistency when they matter. Sleep: night or day, with a wake-up count.
+
+### 📅 The day at a glance
+A 24-hour strip paints the whole day: sleep and feeding bars share one track (they cannot happen at the same time), diaper dots sit on their own lane, and every hour has a tick. Summary cards count feedings, total and longest sleep, and diaper changes. By default you see today and yesterday; a date picker opens any pair of days in the past. Below the chart — the entry list with details, delete, and "set the end time" for a finish you forgot to log.
+
+### 📈 The medical card, readable
+The child's profile, planned actions with overdue ones first, and weight/height as growth charts — the raw measurement tables stay underneath, collapsed, never deleted. If one section fails upstream, the rest of the card still renders.
+
+### 👨‍👩‍👧 Several children, family access
+The child switcher shows exactly the children the medical card grants to the logged-in parent — never more. Every entry records who logged it, so both parents see one shared journal.
+
+### 🔐 Grown-up login, vault-grade privacy
+Sign in with a passkey (Face ID / fingerprint) or a password — one method at a time, with a toggle between them. The browser never talks to the auth service or the medical card directly: the backend holds the only tokens, and the terminal stores nothing. All data stays in the medical card on your own server.
+
+### 📲 Installs like an app
+Add it to the home screen and it runs full-screen like a native app; an install banner explains how (on iOS — Share → Add to Home Screen). Light and dark themes, three languages (English, Belarusian, Russian), and a Settings screen with the child switcher, language, theme, undo window, build version and a force-refresh button.
+
+---
+
+## Where to read more
 
 - Product requirements: `docs/prd/index.md`
 - Binding spec (65 acceptance items): `docs/specs/2026-12-09-baby-terminal-spec.md`
 - Documentation index: `docs/README.md`
-
-**Status: implemented, pre-deploy.** The backend (auth relay, MCP client,
-session/child middleware, all §3.2 API routes) and the PWA (login, main
-screen with sheets and undo, Day, Medical card, Settings; en/be/ru) are in
-place against the spec. Remaining before production: the owner sign-offs
-below and the first deploy itself.
 
 ## How it works
 
