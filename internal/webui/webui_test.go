@@ -110,6 +110,7 @@ func TestIndex_ShellWithCookie(t *testing.T) {
 	assert.Contains(t, body, "safe-area-inset-bottom")
 	assert.Contains(t, body, "window.BABY_I18N")
 	assert.Contains(t, body, "fouc-lock")
+	assert.Regexp(t, `window\.BABY_VERSION = "[a-f0-9]{12}";`, body, "settings shows a build identifier")
 }
 
 func TestStatic_VersionedCacheForever(t *testing.T) {

@@ -139,7 +139,7 @@ function render() {
       ${ro ? `<div class="rounded-lg bg-(--color-surface-2) px-3 py-2 text-center text-xs font-medium text-(--color-text-muted)">${t("readonly_chip")}</div>` : ""}
       <button type="button" data-act="feeding" ${disabled() ? "disabled" : ""}
               class="flex min-h-24 items-center gap-4 rounded-2xl px-5 py-4 text-left transition-colors ${activeFeed} ${dis}">
-        <span class="text-3xl" aria-hidden="true">🍼</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-feed)/15 text-3xl" aria-hidden="true">🍼</span>
         <span class="min-w-0 flex-1">
           <span class="block text-lg font-semibold leading-tight">${feedTitle}</span>
           <span class="mt-1 block text-sm opacity-80">${feedSub}</span>
@@ -147,7 +147,7 @@ function render() {
       </button>
       <button type="button" data-act="diaper" ${disabled() ? "disabled" : ""}
               class="flex min-h-24 items-center gap-4 rounded-2xl border border-(--color-border) bg-(--color-surface)/70 px-5 py-4 text-left text-(--color-text) transition-colors ${dis}">
-        <span class="text-3xl" aria-hidden="true">🧷</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-diaper)/15 text-3xl" aria-hidden="true">🧷</span>
         <span class="min-w-0 flex-1">
           <span class="block text-lg font-semibold leading-tight">${t("diaper_action")}</span>
           <span class="mt-1 block text-sm text-(--color-text-muted)">${state.lastDiaper ? t("last_diaper", fmtAgo(state.lastDiaper.changedAt)) : t("diaper_empty_hint")}</span>
@@ -155,7 +155,7 @@ function render() {
       </button>
       <button type="button" data-act="sleep" ${disabled() ? "disabled" : ""}
               class="flex min-h-24 items-center gap-4 rounded-2xl px-5 py-4 text-left transition-colors ${activeSleep} ${dis}">
-        <span class="text-3xl" aria-hidden="true">😴</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-sleep)/15 text-3xl" aria-hidden="true">😴</span>
         <span class="min-w-0 flex-1">
           <span class="block text-lg font-semibold leading-tight">${sleepTitle}</span>
           <span class="mt-1 block text-sm opacity-80">${sleepSub}</span>
@@ -580,7 +580,7 @@ async function onSleepTap(e) {
     return;
   }
 
-  // "Заснул": one tap, type auto, optional place from session memory.
+  // "Начать запись сна": one tap, type auto, optional place from session memory.
   await doWrite(btn, async () => {
     const entry = { type: "auto" };
     if (lastPlace) entry.place = lastPlace;

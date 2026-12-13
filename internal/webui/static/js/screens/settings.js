@@ -8,6 +8,7 @@ import * as sheet from "../sheet.js";
 import { confirmDialog } from "../dialog.js";
 import { t, setLanguage, fmtAge } from "../i18n.js";
 import { applyTheme, currentTheme } from "../theme.js";
+import { icon } from "../icons.js";
 import * as clientlog from "../clientlog.js";
 
 let container = null;
@@ -92,6 +93,15 @@ function render() {
           <span class="truncate text-sm font-medium text-(--color-text)">${displayName}</span>
           <button type="button" class="logout-btn rounded-xl border border-(--color-danger-border) px-4 py-2.5 text-sm font-medium text-(--color-danger-text) transition-colors hover:bg-(--color-danger-bg)">${t("logout_button")}</button>
         </div>`)}
+
+      ${row(t("settings_app"), `
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-sm text-(--color-text-muted)">${t("settings_version")}</span>
+          <span class="font-mono text-xs text-(--color-text-faint)">${window.BABY_VERSION || "—"}</span>
+        </div>
+        <button type="button" class="refresh-app-btn mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-(--color-border) px-4 py-2.5 text-sm font-medium text-(--color-text-muted) transition-colors hover:border-(--color-border-strong) hover:bg-(--color-surface-2)">
+          ${icon("refresh", "h-4 w-4")}${t("settings_refresh_button")}
+        </button>`)}
     </div>`;
 
   for (const radio of container.querySelectorAll('[name="child"]')) {
@@ -135,5 +145,13 @@ function render() {
 
   container.querySelector(".logout-btn").addEventListener("click", () => {
     window.dispatchEvent(new CustomEvent("baby:logout"));
+  });
+
+  // Installed PWAs have no browser reload button and can resume a stale
+  // shell (Miranda's profile.js force-refresh). location.reload() is
+  // guaranteed fresh: the shell is served no-store and sw.js caches nothing.
+  container.querySelector(".refresh-app-btn").addEventListener("click", () => {
+    clientlog.log("app_refresh", { version: window.BABY_VERSION || "" });
+    location.reload();
   });
 }

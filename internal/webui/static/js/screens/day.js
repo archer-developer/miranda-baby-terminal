@@ -16,6 +16,13 @@ import { t, fmtTime, fmtDateTime, fmtMinutes } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
 
 const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴" };
+// Event colors come only from the --color-feed/sleep/diaper tokens
+// (input.css); the classes below must stay literal for Tailwind's scanner.
+const KIND_CHIP = {
+  feeding: "bg-(--color-feed)/15",
+  diaper: "bg-(--color-diaper)/15",
+  sleep: "bg-(--color-sleep)/15",
+};
 const TIMED_TYPES = new Set(["breast", "expressed_milk", "formula"]);
 
 let container = null;
@@ -182,25 +189,39 @@ function sleepIntervals(day, isToday, otherDay) {
 function strip(day, isToday, otherDay) {
   const pct = (min) => (Math.min(1440, Math.max(0, min)) / 1440) * 100;
   const bars = sleepIntervals(day, isToday, otherDay)
-    .map(([a, b]) => `<div class="absolute top-1 h-5 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
+    .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
   const dots = day.entries
     .filter((e) => e.kind === "feeding")
-    .map((e) => `<div class="absolute top-8 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[2.4rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const ticks = day.entries
     .filter((e) => e.kind === "diaper")
-    .map((e) => `<div class="absolute top-7 h-4 w-1 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[2.1rem] h-[1.2rem] w-[0.3rem] -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const now = isToday
     ? `<div class="absolute inset-y-0 w-px bg-(--color-text)" style="left:${pct(localMinutes(new Date().toISOString()))}%"></div>`
     : "";
   return `
-    <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-1 pt-2">
-      <div class="relative h-12">${bars}${dots}${ticks}${now}</div>
+    <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-2 pt-2">
+      <div class="relative h-[3.6rem]">${bars}${dots}${ticks}${now}</div>
       <div class="flex justify-between text-[10px] tabular-nums text-(--color-text-faint)">
         <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
       </div>
+      ${stripLegend()}
+    </div>`;
+}
+
+// Legend swatches repeat the mark shapes (bar / dot / tick), so the chart
+// stays readable without relying on color alone.
+function stripLegend() {
+  const item = (swatch, label) =>
+    `<span class="inline-flex items-center gap-1.5">${swatch}${label}</span>`;
+  return `
+    <div class="mt-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-(--color-text-muted)">
+      ${item('<span class="h-2 w-4 rounded-sm bg-(--color-sleep)/70"></span>', t("kind.sleep"))}
+      ${item('<span class="h-2.5 w-2.5 rounded-full bg-(--color-feed)"></span>', t("kind.feeding"))}
+      ${item('<span class="h-3 w-1 rounded-full bg-(--color-diaper)"></span>', t("kind.diaper"))}
     </div>`;
 }
 
@@ -217,7 +238,7 @@ function entryList(day, isToday) {
     <button type="button" data-entry="${esc(e.id)}" data-day="${isToday ? "today" : "yesterday"}"
             class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-(--color-surface-2)">
       <span class="w-12 shrink-0 text-xs tabular-nums text-(--color-text-faint)">${fmtTime(e.startedAt)}</span>
-      <span class="shrink-0 text-lg" aria-hidden="true">${KIND_EMOJI[e.kind] || ""}</span>
+      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg ${KIND_CHIP[e.kind] || ""}" aria-hidden="true">${KIND_EMOJI[e.kind] || ""}</span>
       <span class="min-w-0 flex-1 truncate text-sm text-(--color-text)">${esc(e.summary)}</span>
       ${e.unfinished ? `<span class="shrink-0 rounded-full bg-(--color-warning-bg)/10 px-2 py-0.5 text-[10px] font-medium text-(--color-warning-text)">${t("entry.unfinished")}</span>` : ""}
     </button>`).join("");
@@ -238,7 +259,7 @@ function renderDetail(body, ctl, entry) {
   body.innerHTML = `
     <div class="space-y-4">
       <div class="flex items-start gap-3">
-        <span class="text-3xl" aria-hidden="true">${KIND_EMOJI[entry.kind] || ""}</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-3xl ${KIND_CHIP[entry.kind] || ""}" aria-hidden="true">${KIND_EMOJI[entry.kind] || ""}</span>
         <div class="min-w-0">
           <p class="text-base font-semibold text-(--color-text)">${t("kind." + entry.kind)}</p>
           <p class="text-sm text-(--color-text-muted)">${esc(entry.summary)}</p>

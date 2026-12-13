@@ -173,6 +173,7 @@
   </div>
 
   <script>window.BABY_I18N = {{.StringsJSON}};</script>
+  <script>window.BABY_VERSION = "{{.BuildVersion}}";</script>
   <script>
     if (screen.orientation && screen.orientation.lock) {
       screen.orientation.lock('portrait-primary').catch(function () {});

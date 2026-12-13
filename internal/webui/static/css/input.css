@@ -12,8 +12,9 @@
  * v4's arbitrary-value shorthand, e.g. bg-(--color-surface)/70. Never
  * reference a ramp step in markup. The terminal adds three playful action
  * accents on top: --color-feed (warm amber), --color-sleep (night violet),
- * --color-diaper (fresh emerald), each with a text-safe emphasis variant
- * in both themes (spec §7.6).
+ * --color-diaper (soft rose), each with a text-safe emphasis variant
+ * in both themes (spec §7.6). These tokens are the single source of event
+ * colors: chart marks, legends and action icons all consume them.
  */
 @theme {
   --font-sans:
@@ -86,12 +87,12 @@
 
     /* Terminal action accents (spec §7.6): fills for the active buttons
        and strip chart, text variants cleared for AA on the page. */
-    --color-feed: var(--color-amber-500);
+    --color-feed: var(--color-amber-600);
     --color-feed-text: var(--color-amber-700);
     --color-sleep: var(--color-violet-500);
     --color-sleep-text: var(--color-violet-700);
-    --color-diaper: var(--color-emerald-500);
-    --color-diaper-text: var(--color-emerald-700);
+    --color-diaper: var(--color-rose-500);
+    --color-diaper-text: var(--color-rose-700);
   }
 
   .dark {
@@ -127,8 +128,8 @@
     --color-feed-text: var(--color-amber-400);
     --color-sleep: var(--color-violet-400);
     --color-sleep-text: var(--color-violet-400);
-    --color-diaper: var(--color-emerald-400);
-    --color-diaper-text: var(--color-emerald-400);
+    --color-diaper: var(--color-rose-400);
+    --color-diaper-text: var(--color-rose-400);
   }
 
   :focus-visible {

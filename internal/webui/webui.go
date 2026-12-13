@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	texttemplate "text/template"
 	"time"
@@ -46,6 +47,7 @@ type Handler struct {
 	indexTmpl     *template.Template
 	manifestTmpl  *texttemplate.Template // JSON output, not HTML
 	assetVersion  string
+	buildVersion  string
 	sessionCookie string
 	info          InfoProvider
 	logger        *slog.Logger
@@ -77,6 +79,7 @@ func New(sessionCookie string, info InfoProvider, logger *slog.Logger) (*Handler
 		indexTmpl:     indexTmpl,
 		manifestTmpl:  manifestTmpl,
 		assetVersion:  assetVersion,
+		buildVersion:  shortBuildVersion(assetVersion),
 		sessionCookie: sessionCookie,
 		info:          info,
 		logger:        logger,
@@ -138,6 +141,26 @@ func staticAssetVersion(fsys fs.FS) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil))[:12], nil
 }
 
+// shortBuildVersion identifies the running build for the settings screen:
+// the VCS revision when Go stamped it (Miranda's backup.buildVersion
+// mechanism), else the asset hash — both change on every deploy. Shortened
+// to the asset hash's 12 chars for display.
+func shortBuildVersion(assetVersion string) string {
+	v := assetVersion
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" && s.Value != "" {
+				v = s.Value
+				break
+			}
+		}
+	}
+	if len(v) > 12 {
+		v = v[:12]
+	}
+	return v
+}
+
 func versionedStatic(prefix string) http.Handler {
 	fileServer := http.FileServerFS(staticFS)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +219,7 @@ type pageData struct {
 	Strings      map[string]string
 	StringsJSON  template.JS
 	AssetVersion string
+	BuildVersion string
 }
 
 func (h *Handler) baseData(r *http.Request) pageData {
@@ -206,6 +230,7 @@ func (h *Handler) baseData(r *http.Request) pageData {
 		Strings:      strings,
 		StringsJSON:  stringsJSON(strings),
 		AssetVersion: h.assetVersion,
+		BuildVersion: h.buildVersion,
 	}
 }
 
