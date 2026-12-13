@@ -208,23 +208,25 @@ function strip(day, isToday, otherDay) {
   const bars = sleepIntervals(day, isToday, otherDay)
     .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
+  // Sleep and feeding share one bar track: they cannot happen at the same
+  // time (owner decision 2026-12-13), so a second lane would waste space.
   const feedBars = feedingSpans(day)
-    .map(([a, b]) => `<div class="absolute top-[2rem] h-6 rounded-sm bg-(--color-feed)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
+    .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-feed)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
   const dots = day.entries
     .filter((e) => e.kind === "feeding" && !(e.endedAt && e.endedAt !== e.startedAt))
-    .map((e) => `<div class="absolute top-[2.375rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[0.675rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const diaperDots = day.entries
     .filter((e) => e.kind === "diaper")
-    .map((e) => `<div class="absolute top-[3.7rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[2rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const now = isToday
     ? `<div class="absolute inset-y-0 w-px bg-(--color-text)" style="left:${pct(localMinutes(new Date().toISOString()))}%"></div>`
     : "";
   return `
     <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-2 pt-2">
-      <div class="relative h-[4.8rem]">${bars}${feedBars}${dots}${diaperDots}${now}</div>
+      <div class="relative h-[3rem]">${bars}${feedBars}${dots}${diaperDots}${now}</div>
       ${axis()}
       ${stripLegend()}
     </div>`;
@@ -255,15 +257,16 @@ function axis() {
 }
 
 // Legend swatches repeat the mark shapes (bar = process, dot = fact), so
-// the chart stays readable without relying on color alone. Feeding shows
-// both: a timed feeding is a bar, an instant one a dot.
+// the chart stays readable without relying on color alone. One swatch per
+// kind (owner decision): instant feedings are dots on the chart but share
+// the feeding color, so the bar alone identifies the kind in the legend.
 function stripLegend() {
   const item = (swatch, label) =>
     `<span class="inline-flex items-center gap-1.5">${swatch}${label}</span>`;
   return `
     <div class="mt-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-(--color-text-muted)">
       ${item('<span class="h-2 w-4 rounded-sm bg-(--color-sleep)/70"></span>', t("kind.sleep"))}
-      ${item('<span class="h-2 w-4 rounded-sm bg-(--color-feed)/70"></span><span class="h-2.5 w-2.5 rounded-full bg-(--color-feed)"></span>', t("kind.feeding"))}
+      ${item('<span class="h-2 w-4 rounded-sm bg-(--color-feed)/70"></span>', t("kind.feeding"))}
       ${item('<span class="h-2.5 w-2.5 rounded-full bg-(--color-diaper)"></span>', t("kind.diaper"))}
     </div>`;
 }
