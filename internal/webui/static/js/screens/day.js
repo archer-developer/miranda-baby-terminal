@@ -173,14 +173,18 @@ function sleepIntervals(day, isToday, otherDay) {
     else end = isToday ? localMinutes(new Date().toISOString()) : 1440;
     intervals.push([start, Math.max(end, start + 3)]);
   }
-  // The carried tail of a sleep that started the other day: its minutes
+  // The carried tail of a sleep that started the previous day: its minutes
   // belong to this day too (§5.4 overlap split), so the strip shows them.
-  if (otherDay) {
+  // Only the Today block may scan the other day's entries: a sleep started
+  // today never overlaps yesterday, and an open nap there used to pass the
+  // crosses check (!endedAt) and paint a full-width [0, 1440] bar over the
+  // whole Yesterday strip (found in production 2026-12-13).
+  if (otherDay && isToday) {
     for (const e of otherDay.entries) {
       if (e.kind !== "sleep" || onDay(e.startedAt)) continue;
       const crosses = !e.endedAt || onDay(e.endedAt);
       if (!crosses) continue;
-      const end = e.endedAt ? localMinutes(e.endedAt) : isToday ? localMinutes(new Date().toISOString()) : 1440;
+      const end = e.endedAt ? localMinutes(e.endedAt) : localMinutes(new Date().toISOString());
       if (end > 0) intervals.push([0, Math.max(end, 3)]);
     }
   }
