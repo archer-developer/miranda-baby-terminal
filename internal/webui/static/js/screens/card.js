@@ -1,5 +1,6 @@
 // Medical card screen (P5, §5.6, §7.4): read-only collapsible sections —
-// vitals (latest + weight/height history), upcoming planned actions
+// vitals (latest + weight/height growth charts with collapsed history),
+// upcoming planned actions
 // (overdue first, highlighted), vaccinations, labs, recommendations, and
 // allergies/diagnoses/medications only when non-empty. Per-section fetch
 // failures render inline without sinking the rest. Medical content is
@@ -120,9 +121,124 @@ function vitalsContent(profile, profileErr, vitalsErr) {
     html += empty();
   }
   html += vitalsErr;
-  html += historyTable(t("card_history_weight"), data.vitalSigns?.weight?.entries);
-  html += historyTable(t("card_history_height"), data.vitalSigns?.height?.entries);
+  html += historyDisclosure("weight", t("card_history_weight"), data.vitalSigns?.weight?.entries);
+  html += historyDisclosure("height", t("card_history_height"), data.vitalSigns?.height?.entries);
   return html;
+}
+
+// Growth charts (owner decision 2026-12-13): weight and height are shown
+// as line+dots trends, with the raw history table kept but collapsed
+// underneath. Plotting normalizes units (г→kg, см→cm); the table below
+// keeps the stored values and units verbatim (§7.8).
+const CHART_UNITS = {
+  weight: { unit: "unit.kg", convert: { kg: 1, кг: 1, g: 0.001, г: 0.001 } },
+  height: { unit: "unit.cm", convert: { cm: 1, см: 1 } },
+};
+
+// "2026-12-01" or "2026-12-01 14:30" — parsed as wall time so the child's
+// calendar date never shifts with the browser zone.
+function parseMeasuredAt(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(s || "");
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0));
+}
+
+function chartPoints(kind, entries) {
+  const conv = CHART_UNITS[kind]?.convert;
+  if (!conv) return [];
+  const pts = [];
+  for (const e of entries || []) {
+    const factor = conv[String(e.unit || "").toLowerCase()];
+    const at = parseMeasuredAt(e.measuredAt);
+    if (factor == null || typeof e.value !== "number" || !at) continue;
+    pts.push({ at, value: e.value * factor });
+  }
+  pts.sort((a, b) => a.at - b.at);
+  return pts;
+}
+
+// A 1/2/2.5/5 × 10^k step covering the range in ~3-5 gridlines.
+function niceStep(range) {
+  const raw = range / 3;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return m * mag;
+  return 10 * mag;
+}
+
+function fmtChartValue(v) {
+  return String(Number(v.toFixed(3)));
+}
+
+function growthChart(kind, title, entries) {
+  const pts = chartPoints(kind, entries);
+  if (!pts.length) return "";
+  const unitLabel = t(CHART_UNITS[kind].unit);
+  const W = 400, H = 190, L = 38, R = 14, T = 16, B = 26;
+  const plotW = W - L - R, plotH = H - T - B;
+
+  let vMin = Math.min(...pts.map((p) => p.value));
+  let vMax = Math.max(...pts.map((p) => p.value));
+  if (vMin === vMax) { vMin -= 1; vMax += 1; }
+  const step = niceStep(vMax - vMin);
+  const yMin = Math.floor(vMin / step) * step;
+  const yMax = Math.ceil(vMax / step) * step;
+  const y = (v) => T + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+  // Enough decimals to render the step exactly (2.5 needs one, 0.25 two).
+  let decimals = 0;
+  while (decimals < 4 && Number(step.toFixed(decimals)) !== step) decimals++;
+
+  const t0 = pts[0].at.getTime();
+  const t1 = pts[pts.length - 1].at.getTime();
+  const x = (at) => t1 === t0 ? L + plotW / 2 : L + ((at.getTime() - t0) / (t1 - t0)) * plotW;
+  const ddmm = (d) => `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
+
+  let grid = "";
+  for (let v = yMin; v <= yMax + step / 2; v += step) {
+    const gy = y(v);
+    grid += `<line x1="${L}" y1="${gy}" x2="${W - R}" y2="${gy}" stroke="var(--color-border)" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+    grid += `<text x="${L - 6}" y="${gy + 3.5}" text-anchor="end" font-size="10" fill="var(--color-text-faint)">${Number(v.toFixed(decimals))}</text>`;
+  }
+
+  let xLabels = "";
+  const xTicks = t1 === t0 ? [new Date(t0)] : [0, 1, 2, 3].map((i) => new Date(t0 + ((t1 - t0) * i) / 3));
+  xTicks.forEach((d, i) => {
+    const anchor = t1 === t0 ? "middle" : i === 0 ? "start" : i === xTicks.length - 1 ? "end" : "middle";
+    const tx = t1 === t0 ? L + plotW / 2 : i === 0 ? L : i === xTicks.length - 1 ? W - R : x(d);
+    xLabels += `<text x="${tx}" y="${H - 8}" text-anchor="${anchor}" font-size="10" fill="var(--color-text-faint)">${ddmm(d)}</text>`;
+  });
+
+  const coords = pts.map((p) => [x(p.at), y(p.value)]);
+  const line = pts.length > 1 && t1 !== t0
+    ? `<polyline points="${coords.map(([cx, cy]) => `${cx},${cy}`).join(" ")}" fill="none" stroke="var(--color-accent-emphasis)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`
+    : "";
+  const dots = coords.map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="3" fill="var(--color-accent-emphasis)"/>`).join("");
+  const [lx, ly] = coords[coords.length - 1];
+  const lastLabelY = Math.max(12, ly - 9);
+  const lastLabel = `<text x="${lx}" y="${lastLabelY}" text-anchor="end" font-size="11" font-weight="600" fill="var(--color-text)">${fmtChartValue(pts[pts.length - 1].value)} ${esc(unitLabel)}</text>`;
+
+  const aria = `${esc(title)}: ${fmtChartValue(pts[pts.length - 1].value)} ${esc(unitLabel)}, ${ddmm(pts[pts.length - 1].at)}`;
+  return `
+    <div class="mb-1 mt-3 flex items-baseline justify-between gap-2">
+      <p class="text-xs font-medium text-(--color-text-muted)">${esc(title)}</p>
+      <p class="text-[11px] text-(--color-text-faint)">${esc(unitLabel)}</p>
+    </div>
+    <div class="mx-auto w-full max-w-md">
+      <svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="${aria}">${grid}${xLabels}${line}${dots}${lastLabel}</svg>
+    </div>`;
+}
+
+function historyDisclosure(kind, title, entries) {
+  if (!entries?.length) return "";
+  const chart = growthChart(kind, title, entries);
+  if (!chart) return historyTable(title, entries); // nothing plottable — keep the list visible
+  return chart + `
+    <details data-section="${esc(title)} records" class="group">
+      <summary class="flex min-h-8 cursor-pointer list-none items-center gap-1.5 py-1.5 text-xs font-medium text-(--color-text-muted) marker:hidden">
+        ${t("card_history_records", entries.length)}
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 shrink-0 text-(--color-text-faint) transition-transform group-open:rotate-180" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </summary>
+      ${historyTable("", entries)}
+    </details>`;
 }
 
 function historyTable(title, entries) {
@@ -134,7 +250,7 @@ function historyTable(title, entries) {
       <td class="py-1.5 text-xs text-(--color-text-muted)">${esc(e.note || (e.source === "self_reported" ? t("card_self_reported") : e.documentId ? t("card_from_document") : ""))}</td>
     </tr>`).join("");
   return `
-    <p class="mb-1 mt-3 text-xs font-medium text-(--color-text-muted)">${esc(title)}</p>
+    ${title ? `<p class="mb-1 mt-3 text-xs font-medium text-(--color-text-muted)">${esc(title)}</p>` : ""}
     <div class="overflow-x-auto">
       <table class="w-full text-left"><tbody>${rows}</tbody></table>
     </div>`;

@@ -379,7 +379,7 @@ Read-only. `GET /api/medcard` calls these in parallel; each failure is reported 
 - `medical.list_vital_signs` (weight and height, `limit: 100`).
 
 Sections:
-1. Витальные показатели: the latest values, plus weight and height history tables.
+1. Витальные показатели: the latest values, plus weight and height growth charts (line + dots over time, values normalized to kg/cm for plotting; owner decision 2026-12-13) with the raw history tables kept but collapsed underneath ("Записи (N)").
 2. Предстоящее: planned actions by due date, overdue first and highlighted.
 3. Прививки: done, newest first.
 4. Анализы: the latest results.
@@ -673,7 +673,7 @@ server {
 - **Notifications:** push notifications and reminders.
 - **Account management:** passkey or password management (stays in Miranda's Profile screen).
 - **Several children at once:** a combined multi-child view (one selected child at a time).
-- **Charts:** anything beyond the 24-hour strip and the vital-sign history tables.
+- **Charts:** anything beyond the 24-hour strip and the weight/height growth charts.
 - **Who finished:** a "finished by" attribution on feedings (the card has `loggedBy` only for the creator).
 
 ## 12. Acceptance Checklist
