@@ -27,6 +27,7 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 
 	"github.com/archer-developer/miranda-baby-terminal/internal/authclient"
+	"github.com/archer-developer/miranda-baby-terminal/internal/cardstream"
 	"github.com/archer-developer/miranda-baby-terminal/internal/config"
 	"github.com/archer-developer/miranda-baby-terminal/internal/envfile"
 	"github.com/archer-developer/miranda-baby-terminal/internal/httpserver"
@@ -147,7 +148,25 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	handler := httpserver.New(cfg, auth, card, logger)
+	// Live journal-change subscription to the card (card ADR 015): the
+	// same token and pinned CA as the MCP client, feeding /ws/state so the
+	// PWA updates without a manual refresh even for voice-logged entries.
+	children := make([]string, 0, len(cfg.Children))
+	for _, ch := range cfg.Children {
+		children = append(children, ch.ID)
+	}
+	stream, err := cardstream.New(cardstream.Config{
+		URL:      cfg.MedicalCard.URL,
+		Token:    cardToken,
+		CACert:   cfg.MedicalCard.CACert,
+		Children: children,
+	}, logger)
+	if err != nil {
+		return err
+	}
+	go stream.Run(ctx)
+
+	handler := httpserver.New(cfg, auth, card, stream, logger)
 	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: handler}
 
 	logger.Info("baby-terminal ready", "addr", cfg.HTTPAddr, "public_origin", cfg.PublicOrigin)

@@ -113,31 +113,44 @@ func New(cfg Config, logger *slog.Logger) (*Client, error) {
 		return nil, fmt.Errorf("mcpclient: timeout must be positive")
 	}
 
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if cfg.CACert != "" {
-		pem, err := os.ReadFile(cfg.CACert)
-		if err != nil {
-			return nil, fmt.Errorf("mcpclient: read ca_cert %s: %w", cfg.CACert, err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("mcpclient: ca_cert %s contains no valid PEM certificate", cfg.CACert)
-		}
-		tlsCfg.RootCAs = pool
+	httpClient, err := HTTPClient(cfg.Token, cfg.CACert)
+	if err != nil {
+		return nil, err
 	}
 
 	return &Client{
-		url:     cfg.URL,
-		token:   cfg.Token,
-		timeout: cfg.Timeout,
-		logger:  logger,
-		httpClient: &http.Client{
-			Transport: &bearerTransport{
-				token: cfg.Token,
-				base: &http.Transport{
-					TLSClientConfig: tlsCfg,
-					Proxy:           nil,
-				},
+		url:        cfg.URL,
+		token:      cfg.Token,
+		timeout:    cfg.Timeout,
+		logger:     logger,
+		httpClient: httpClient,
+	}, nil
+}
+
+// HTTPClient builds the pinned-TLS bearer client every connection to the
+// card uses — the MCP session here and the cardstream SSE subscription.
+// The trust setup lives in one place so the two can't drift. No client
+// timeout: the SSE stream is long-lived; per-call timeouts are applied by
+// the caller (Client.Call).
+func HTTPClient(token, caCert string) (*http.Client, error) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if caCert != "" {
+		pem, err := os.ReadFile(caCert)
+		if err != nil {
+			return nil, fmt.Errorf("mcpclient: read ca_cert %s: %w", caCert, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("mcpclient: ca_cert %s contains no valid PEM certificate", caCert)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	return &http.Client{
+		Transport: &bearerTransport{
+			token: token,
+			base: &http.Transport{
+				TLSClientConfig: tlsCfg,
+				Proxy:           nil,
 			},
 		},
 	}, nil

@@ -10,6 +10,7 @@
 package httpserver
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,12 +19,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/archer-developer/miranda-baby-terminal/internal/authclient"
+	"github.com/archer-developer/miranda-baby-terminal/internal/cardstream"
 	"github.com/archer-developer/miranda-baby-terminal/internal/config"
 	"github.com/archer-developer/miranda-baby-terminal/internal/mcpclient"
 	"github.com/archer-developer/miranda-baby-terminal/internal/webui"
@@ -55,11 +58,18 @@ type CardClient interface {
 	Call(ctx context.Context, tool string, args any, out any) error
 }
 
+// PushSource is the journal-change fan-out the /ws/state route serves
+// (internal/cardstream in production). nil leaves the route unmounted.
+type PushSource interface {
+	Subscribe() (ch <-chan cardstream.Message, unsubscribe func())
+}
+
 // Server holds the route tree's dependencies.
 type Server struct {
 	children []config.ChildConfig
 	auth     AuthClient
 	card     CardClient
+	push     PushSource
 	logger   *slog.Logger
 
 	probesMu sync.Mutex
@@ -71,12 +81,14 @@ type probeEntry struct {
 	expiresAt time.Time
 }
 
-// New builds the terminal's HTTP handler.
-func New(cfg config.Config, auth AuthClient, card CardClient, logger *slog.Logger) http.Handler {
+// New builds the terminal's HTTP handler. push, when non-nil, mounts
+// GET /ws/state — the live journal-change stream for the PWA (card ADR 015).
+func New(cfg config.Config, auth AuthClient, card CardClient, push PushSource, logger *slog.Logger) http.Handler {
 	s := &Server{
 		children: cfg.Children,
 		auth:     auth,
 		card:     card,
+		push:     push,
 		logger:   logger,
 		probes:   make(map[string]probeEntry),
 	}
@@ -99,6 +111,9 @@ func New(cfg config.Config, auth AuthClient, card CardClient, logger *slog.Logge
 	// Protected routes.
 	mux.HandleFunc("GET /api/session", s.requireSession(s.handleSession))
 	s.registerDataRoutes(mux)
+	if s.push != nil {
+		mux.HandleFunc("GET /ws/state", s.requireSession(s.handleWSState))
+	}
 
 	// The PWA shells and static assets (internal/webui). Mounted at "GET /"
 	// so every more specific /api and /healthz pattern above wins; the
@@ -505,4 +520,21 @@ type statusRecorder struct {
 func (r *statusRecorder) WriteHeader(status int) {
 	r.status = status
 	r.ResponseWriter.WriteHeader(status)
+}
+
+// Hijack passes WebSocket upgrades through the logging wrapper —
+// coder/websocket's Accept needs http.Hijacker and answers 501 without it.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("httpserver: underlying ResponseWriter does not support hijacking")
+	}
+	return hj.Hijack()
+}
+
+// Flush passes streaming flushes through the same wrapper.
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }

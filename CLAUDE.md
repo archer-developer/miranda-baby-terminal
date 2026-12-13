@@ -48,8 +48,10 @@ plain net/http + ServeMux; manual wiring in main.go; testify only;
 
 ```
 Browser PWA ──HTTPS, cookie──▶ this backend ──HTTPS, client token──▶ miranda-auth
-                                   │
-                                   └──HTTPS, terminal token, MCP──▶ miranda-medical-card
+     ▲                             │
+     └──WS /ws/state───────────────┤──HTTPS, terminal token, MCP──▶ miranda-medical-card
+                                   └──HTTPS, same token, SSE /events──▶ (journal-change signals,
+                                                                        card ADR 015)
 ```
 
 - `cmd/miranda-baby-terminal` — the only wiring point (skeleton order).
@@ -60,6 +62,14 @@ Browser PWA ──HTTPS, cookie──▶ this backend ──HTTPS, client token�
   child selection, the spec's error mapping (USER_NOT_FOUND → 403 NO_ACCESS;
   INVALID_* on state routes → 409 STATE_CONFLICT with details.cause;
   upstream down → 502; auth down → 502 AUTH_UNAVAILABLE, never 401).
+  Also `GET /ws/state` (ws.go): the live journal-change WebSocket, session-
+  gated, fed by internal/cardstream; a change reaches a connection only if
+  its session can see that child.
+- `internal/cardstream` — SSE subscription to the card's `GET /events`
+  (card ADR 015): same token and pinned CA as the MCP client
+  (mcpclient.HTTPClient), reconnect with capped backoff and Last-Event-ID,
+  `resync` broadcast on any disconnect. Messages are thin invalidation
+  signals; the BFF still holds no domain data (C3) — the browser refetches.
 - `internal/authclient` — miranda-auth relay: password/passkey login,
   introspect with ≤60 s cache + generation-counter eviction, Info (60 s
   cache), pinned TLS.
@@ -76,7 +86,9 @@ Browser PWA ──HTTPS, cookie──▶ this backend ──HTTPS, client token�
 - `internal/webui` — the PWA shells and static assets: content-hashed
   `/static/v<hash>/**`, network-only `/sw.js`, manifest, `/set-lang`;
   vanilla ES modules under `static/js/` (hash router, tab bar, api/store
-  with coalescing, sheets/dialogs/toasts, undo §5.9, client-log batching);
+  with coalescing, sheets/dialogs/toasts, undo §5.9, client-log batching,
+  realtime.js — the /ws/state driver that refetches affected screens on
+  journal-change signals, spec §5.7 rev 4);
   Tailwind v4 standalone CLI via `make css` (no Node), `styles.css`
   committed for go:embed.
 
@@ -112,7 +124,9 @@ equals the card's (§5.1). See README.md.
 - **A database** — the medical card is the single source of truth (C3).
 - **Offline queueing / offline app shell** — online-only; the offline banner
   disables writes (§7.5).
-- **Push notifications** — no push handlers in the service worker.
+- **Push notifications** — no push handlers in the service worker. Live
+  updates while the app is open are a different mechanism: the /ws/state
+  journal-change stream (spec rev 4, card ADR 015), not browser push.
 - **Account management** — passkey/password management stays in Miranda's
   Profile screen.
 - **Editing finished entries** — delete and re-log only; `edit_last_sleep`

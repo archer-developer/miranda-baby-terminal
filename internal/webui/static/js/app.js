@@ -7,6 +7,7 @@ import * as store from "./store.js";
 import * as router from "./router.js";
 import * as theme from "./theme.js";
 import * as clientlog from "./clientlog.js";
+import * as realtime from "./realtime.js";
 import * as sheet from "./sheet.js";
 import * as undo from "./undo.js";
 import { showToast } from "./toast.js";
@@ -147,10 +148,12 @@ function showReLogin() {
     wrap.remove();
     reLoginOpen = false;
     if (!sameUser) {
-      // A different user: discard sheets and the previous user's store.
+      // A different user: discard sheets and the previous user's store,
+      // and reopen the live stream under the new session.
       sheet.closeSheet(true);
       undo.clearUndo();
       store.clear();
+      realtime.stop();
     }
     store.setSession(sess);
     syncHeader();
@@ -158,6 +161,7 @@ function showReLogin() {
       location.hash = "#/";
     }
     refreshCurrent();
+    realtime.start();
   };
 
   wrap.querySelector(".relogin-form").addEventListener("submit", async (e) => {
@@ -195,6 +199,7 @@ function renderNoAccess() {
 
 export async function logout() {
   clientlog.log("logout");
+  realtime.stop();
   try {
     await api.post("/api/auth/logout", {});
   } catch {
@@ -284,6 +289,7 @@ async function boot() {
     return;
   }
   router.start();
+  realtime.start();
 }
 
 boot();

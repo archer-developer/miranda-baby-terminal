@@ -7,7 +7,7 @@
 > - the medical-card changes in §4.2 — shipped; `miranda-medical-card/docs/adr/014-finish-feeding-and-per-token-allowlist.md` (sibling repo)
 >
 > **Tier:** Full
-> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place.
+> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place. Rev 4 (2026-12-13) adds live journal updates: `/ws/state` (§3.2), the push refresh trigger (§5.7) and S-75–S-77, fed by the card's SSE stream (card ADR 015).
 
 The PRD has no outcome IDs. This spec labels the PRD's items as follows and traces acceptance items to these labels:
 
@@ -112,6 +112,7 @@ Browser PWA  ──HTTPS, cookie──▶  baby-terminal backend (Go)  ──HTT
 | `POST /api/auth/webauthn/finish` | `{challenge_id, credential}` | `{user}` + `Set-Cookie`. Relays `{challenge_id, credential}` unchanged. Never unlocks. The PWA **must not request the PRF extension** (no `extensions.prf` in `navigator.credentials.get()`); if a browser sends PRF results anyway, `miranda-auth` ignores them and logs a warning. |
 | `POST /api/auth/logout` | `{}` | `{}`. Clears the cookie, calls `/v1/logout`, evicts the introspection cache entry. |
 | `GET /api/session` | n/a | `{user, children:[{id, displayName, birthDate, timezone}]}` from config |
+| `GET /ws/state` | session cookie (same gate as `/api/*`) | WebSocket of thin journal-change signals: `{type:"changed", kind, action, child, entryId}` or `{type:"resync"}`. Fed by the card's `GET /events` SSE stream (card ADR 015) via the BFF; a change reaches a connection only if its session can see that child. No replay — the client refetches on every (re)connect. |
 | `GET /api/state` | n/a | `{serverTime, openFeeding?, openSleep?, staleSleep?, lastFeeding?, lastDiaper?, lastSleepEnd?}` (§5.2–5.3) |
 | `POST /api/feedings/start` | `{type: breast\|expressed_milk\|formula, breastSide?, offeredMl?, formulaName?, startedAt?}` | `{feeding}` |
 | `POST /api/feedings/finish` | `{feedingId, endedAt?, breastSide?, leftMinutes?, rightMinutes?, eatenMl?, offeredMl?, formulaName?, note?}` | `{feeding}` |
@@ -395,14 +396,15 @@ Sections:
 - `visibilitychange` → visible (debounced 1 s, and skipped on `/login`);
 - the refresh button;
 - after each successful write (state, plus Day if it is in the store);
-- the midnight rollover (§5.4).
+- the midnight rollover (§5.4);
+- **live signals on `/ws/state`** (rev 4): a `changed` signal for the current child refetches state, plus Day when it is in the store, plus Med card when the kind is `vital_signs` and it is in the store; a `resync` signal (or any WS (re)connect) refetches every cached screen. Bursts are coalesced (~300 ms); hidden tabs skip the refetch (the visibility trigger covers them). This is what makes a voice-logged feeding appear without pressing refresh.
 
 **Request handling:**
 - concurrent identical requests are coalesced;
 - a superseded request is aborted (`AbortController`);
 - a refresh never resets an open sheet.
 
-No background polling.
+No background polling. The live channel is push, not polling; when it is down the manual triggers above remain the fallback (the WS reconnects with capped backoff, 2→30 s, and probes `/api/session` on close like Miranda's driver).
 
 **Loading:**
 - a global thin progress bar while any request is in flight;
@@ -763,3 +765,6 @@ server {
 - [ ] S-70 [LOGIC] Undo of a finish deletes the closed entry and re-creates it open with the same start fields; if the re-create fails, the UI shows an error and the closed entry is restored (P2)
 - [ ] S-60 [UI] UI actions (action taps, sheet confirm and cancel, tab and child switches, settings changes, undo, refresh) are sent to `/api/client-log` (C8)
 - [ ] S-61 [UI] The frontend is vanilla-JS ES modules with Tailwind v4 built by the standalone CLI, embedded in the Go binary; no Node toolchain; the manifest has its own name and icons, and there is no push code (C1)
+- [ ] S-75 [LOGIC] A journal write by another client (e.g. Miranda by voice) updates the open terminal's home screen without pressing refresh: the card emits the signal, the BFF forwards it over `/ws/state`, the PWA refetches the affected screens (rev 4, card ADR 015) (P1)
+- [ ] S-76 [API] `/ws/state` requires a valid session cookie (401 otherwise) and delivers a `changed` signal only for children visible to that session; a card-stream disconnect broadcasts `resync` (rev 4) (P1)
+- [ ] S-77 [UI] With the live channel down (card or BFF unreachable), the app degrades to the manual §5.7 triggers: the upstream banner shows and the refresh button still works; the WS reconnects with capped backoff (rev 4) (P1)

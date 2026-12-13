@@ -40,10 +40,13 @@ auth:
   introspect_cache_ttl: 60s
 
 medical_card:
-  # miranda-medical-card MCP endpoint (Streamable HTTP).
+  # miranda-medical-card MCP endpoint (Streamable HTTP). The live-update
+  # SSE subscription (card ADR 015) is derived from this URL's origin with
+  # the /events path — no separate setting.
   url: "https://127.0.0.1:8791/mcp"
   # Name of the env var holding the terminal's own MCP token, registered in
-  # the card's auth.tokens[] with the spec §3.4 allowed_tools list.
+  # the card's auth.tokens[] with the spec §3.4 allowed_tools list and
+  # events: true (the journal-change SSE stream).
   token_env: "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL"
   # PEM file to trust for the card's self-signed certificate.
   ca_cert: ""

@@ -319,14 +319,21 @@ type testEnv struct {
 	card     *fakeCard
 	cardReqs *atomic.Int64
 	logs     *bytes.Buffer
+	push     PushSource // nil by default; ws_test.go sets it before newTestEnv builds the handler
 }
 
 func newTestEnv(t *testing.T, children []config.ChildConfig) *testEnv {
+	t.Helper()
+	return newTestEnvWithPush(t, children, nil)
+}
+
+func newTestEnvWithPush(t *testing.T, children []config.ChildConfig, push PushSource) *testEnv {
 	t.Helper()
 	env := &testEnv{
 		auth: &fakeAuth{loggedOut: make(map[string]bool)},
 		card: &fakeCard{errCode: make(map[string]string), lists: make(map[string][]any)},
 		logs: &bytes.Buffer{},
+		push: push,
 	}
 	env.cardReqs = &env.card.requests
 	logger := slog.New(slog.NewTextHandler(env.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -350,7 +357,7 @@ func newTestEnv(t *testing.T, children []config.ChildConfig) *testEnv {
 	cfg := config.Default()
 	cfg.PublicOrigin = "https://baby.example.com"
 	cfg.Children = children
-	env.handler = New(cfg, auth, card, logger)
+	env.handler = New(cfg, auth, card, env.push, logger)
 	return env
 }
 
