@@ -209,27 +209,49 @@ function strip(day, isToday, otherDay) {
     .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
   const feedBars = feedingSpans(day)
-    .map(([a, b]) => `<div class="absolute top-[2rem] h-3 rounded-sm bg-(--color-feed)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
+    .map(([a, b]) => `<div class="absolute top-[2rem] h-6 rounded-sm bg-(--color-feed)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
   const dots = day.entries
     .filter((e) => e.kind === "feeding" && !(e.endedAt && e.endedAt !== e.startedAt))
-    .map((e) => `<div class="absolute top-[2rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[2.375rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const diaperDots = day.entries
     .filter((e) => e.kind === "diaper")
-    .map((e) => `<div class="absolute top-[2.75rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[3.7rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const now = isToday
     ? `<div class="absolute inset-y-0 w-px bg-(--color-text)" style="left:${pct(localMinutes(new Date().toISOString()))}%"></div>`
     : "";
   return `
     <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-2 pt-2">
-      <div class="relative h-[3.6rem]">${bars}${feedBars}${dots}${diaperDots}${now}</div>
-      <div class="flex justify-between text-[10px] tabular-nums text-(--color-text-faint)">
-        <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
-      </div>
+      <div class="relative h-[4.8rem]">${bars}${feedBars}${dots}${diaperDots}${now}</div>
+      ${axis()}
       ${stripLegend()}
     </div>`;
+}
+
+// Time axis: a tick for every hour, a number every third hour. Edge
+// labels/ticks hug the borders instead of overflowing them.
+function axis() {
+  let marks = "";
+  for (let h = 0; h <= 24; h++) {
+    const left = (h / 24) * 100;
+    // Full literal class strings: Tailwind's scanner cannot see classes
+    // glued to a template interpolation.
+    const tickCls = h === 24
+      ? "absolute top-0 h-1 w-px -translate-x-full bg-(--color-border-strong)"
+      : "absolute top-0 h-1 w-px bg-(--color-border-strong)";
+    marks += `<div class="${tickCls}" style="left:${left}%"></div>`;
+    if (h % 3 === 0) {
+      const labelCls = h === 0
+        ? "absolute top-1"
+        : h === 24
+          ? "absolute top-1 -translate-x-full"
+          : "absolute top-1 -translate-x-1/2";
+      marks += `<span class="${labelCls}" style="left:${left}%">${h}</span>`;
+    }
+  }
+  return `<div class="relative h-5 text-[10px] tabular-nums text-(--color-text-faint)">${marks}</div>`;
 }
 
 // Legend swatches repeat the mark shapes (bar = process, dot = fact), so
