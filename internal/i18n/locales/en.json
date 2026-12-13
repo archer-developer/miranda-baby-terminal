@@ -20,6 +20,8 @@
   "banner_upstream": "Medical card unavailable",
   "banner_auth": "Sign-in service unavailable",
   "retry_button": "Retry",
+  "ws_connected": "connected",
+  "ws_disconnected": "disconnected — retrying…",
   "nav_primary_label": "Primary navigation",
   "tab_main": "Main",
   "tab_day": "Baby's day",

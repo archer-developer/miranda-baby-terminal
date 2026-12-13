@@ -96,6 +96,29 @@ async function refreshCurrent() {
   }
 }
 
+// --- live-connection indicator (design-system StatusPill, like Miranda's
+// nav dot): success dot when live, faint pulsing dot while (re)connecting;
+// phones show the dot only, so title/aria-label carry the localized state. ---
+
+let wsConnected = false;
+
+function syncWsIndicator() {
+  const dot = document.getElementById("ws-dot");
+  const pill = document.getElementById("ws-status-pill");
+  const label = document.getElementById("ws-status");
+  if (!dot || !pill || !label) return;
+  dot.className = `h-2 w-2 shrink-0 rounded-full ${wsConnected ? "bg-(--color-success-dot)" : "bg-(--color-text-faint) animate-pulse-soft"}`;
+  const text = wsConnected ? t("ws_connected") : t("ws_disconnected");
+  label.textContent = text;
+  pill.title = text;
+  pill.setAttribute("aria-label", text);
+}
+
+store.on("ws", (connected) => {
+  wsConnected = !!connected;
+  syncWsIndicator();
+});
+
 // --- read-only mode (S-50) ---
 
 window.addEventListener("baby:readonly", (e) => {
@@ -270,6 +293,7 @@ window.addEventListener("baby:lang", () => {
     el.textContent = t(el.dataset.i18n);
   }
   syncHeader();
+  syncWsIndicator(); // title/aria-label are not covered by the data-i18n pass
 });
 
 async function boot() {

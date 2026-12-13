@@ -20,6 +20,8 @@
   "banner_upstream": "Медкарта недоступна",
   "banner_auth": "Сервис входа недоступен",
   "retry_button": "Повторить",
+  "ws_connected": "подключено",
+  "ws_disconnected": "соединение потеряно — переподключение…",
   "nav_primary_label": "Основная навигация",
   "tab_main": "Главный",
   "tab_day": "День малыша",

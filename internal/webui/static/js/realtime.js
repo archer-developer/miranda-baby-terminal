@@ -27,6 +27,7 @@ let pendingAll = false;
 export function start() {
   if (active) return;
   active = true;
+  store.emit("ws", false); // connecting until the first open
   open();
 }
 
@@ -36,6 +37,7 @@ export function stop() {
   refreshTimer = null;
   socket?.close();
   socket = null;
+  store.emit("ws", false);
 }
 
 function wsURL() {
@@ -50,11 +52,13 @@ function open() {
 
   ws.onopen = () => {
     reconnectDelay = RECONNECT_BASE_MS;
+    store.emit("ws", true);
     scheduleRefresh(true); // a (re)connect may have missed changes
   };
   ws.onclose = () => {
     if (socket === ws) socket = null;
     if (!active) return;
+    store.emit("ws", false);
     // Same probe as miranda: if the session really died, api.js's own 401
     // handling shows the re-login overlay / redirects; nothing to do here.
     api.get("/api/session").catch(() => {});
