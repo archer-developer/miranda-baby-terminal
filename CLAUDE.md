@@ -4,15 +4,23 @@ A phone-first PWA + Go backend (BFF) for parents to log feedings, diaper
 changes and sleep with one tap, even at night, and to see the child's day
 and medical card. Part of the Miranda family; the product requirements are
 `docs/prd/index.md` and the binding contract is
-`docs/specs/2026-12-09-baby-terminal-spec.md` (65 acceptance items, S-*).
-Family-wide rules: the workspace `STANDARDS.md` (synced copy in this repo)
-and `miranda-service-skeleton`'s CLAUDE.md.
+`docs/specs/2026-12-09-baby-terminal-spec.md` (78 acceptance items, S-*,
+spec rev 4). Family-wide rules: the workspace `STANDARDS.md` (synced copy
+in this repo) and `miranda-service-skeleton`'s CLAUDE.md.
 
-**Current state:** implemented, pre-deploy — the full §3.2 API (auth
-relays, session middleware, state/days/medcard/journal routes) and the PWA
-(login, main screen with sheets and undo, Day, Medical card, Settings;
-en/be/ru). Remaining: owner sign-offs (Plan C retention cleanup; Plan D
-terminal-token registration at deploy) and the first deploy itself.
+**Current state:** live and owner-confirmed (deployed since 2026-12-12,
+host archer@miranda behind the nginx-proxy container at
+baby.miranda.phoenixfw.net) — the full §3.2 API (auth relays, session
+middleware, state/days/medcard/journal routes, /ws/state) and the PWA
+(one-method login with passkey/password toggle, main screen with sheets
+and undo, Day with date picker, Medical card with growth charts, Settings;
+en/be/ru). Realtime journal updates shipped 2026-12-13 (spec rev 4,
+S-75..S-78): card SSE /events → internal/cardstream → /ws/state →
+realtime.js, plus the header StatusPill connection indicator; owner
+confirmed the end-to-end flow. Plan D done (terminal token registered,
+14-tool allowlist + events: true). Remaining: manual UI acceptance
+S-41..S-70 on the phone (in progress), Plan C retention sign-off, and the
+known Day-strip gap (a sleep tail started before yesterday is missing).
 
 ## Conventions
 
