@@ -28,7 +28,7 @@ func TestComputeDays_CrossMidnightSleepSplit(t *testing.T) {
 		StartedAt: "2026-12-11 22:00", EndedAt: "2026-12-12 06:00",
 	}}
 
-	days, err := ComputeDays(nil, nil, sleeps, now, loc, i18n.Strings("ru"))
+	days, err := ComputeDays(nil, nil, sleeps, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
 
 	assert.Equal(t, 120, days.Yesterday.Sleep.TotalMinutes)
@@ -50,7 +50,7 @@ func TestComputeDays_OpenSleepAddsElapsedCapped(t *testing.T) {
 	now, loc := daysNow(t)
 	sleeps := []Sleep{{SleepID: "s-open", Type: "nap", Open: true, StartedAt: "2026-12-12 08:00"}}
 
-	days, err := ComputeDays(nil, nil, sleeps, now, loc, i18n.Strings("ru"))
+	days, err := ComputeDays(nil, nil, sleeps, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
 
 	assert.Equal(t, 240, days.Today.Sleep.TotalMinutes, "S-33: elapsed minutes up to now")
@@ -67,7 +67,7 @@ func TestComputeDays_OpenSleepAcrossMidnight(t *testing.T) {
 	// stale yet; minutes split 240/720, open marker on the start day.
 	sleeps := []Sleep{{SleepID: "s-open", Type: "night", Open: true, StartedAt: "2026-12-11 20:00"}}
 
-	days, err := ComputeDays(nil, nil, sleeps, now, loc, i18n.Strings("ru"))
+	days, err := ComputeDays(nil, nil, sleeps, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
 
 	assert.Equal(t, 240, days.Yesterday.Sleep.TotalMinutes)
@@ -83,7 +83,7 @@ func TestComputeDays_StaleSleepAddsNothing(t *testing.T) {
 	// but still listed so the wake-up sheet can reach it.
 	sleeps := []Sleep{{SleepID: "s-stale", Type: "night", Open: true, StartedAt: "2026-12-11 19:59"}}
 
-	days, err := ComputeDays(nil, nil, sleeps, now, loc, i18n.Strings("ru"))
+	days, err := ComputeDays(nil, nil, sleeps, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
 
 	assert.Zero(t, days.Yesterday.Sleep.TotalMinutes)
@@ -111,7 +111,7 @@ func TestComputeDays_FeedingTotals(t *testing.T) {
 			LeftMinutes: intPtr(10), RightMinutes: intPtr(15)},
 	}
 
-	days, err := ComputeDays(feedings, nil, nil, now, loc, i18n.Strings("ru"))
+	days, err := ComputeDays(feedings, nil, nil, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
 	fs := days.Today.Feedings
 
@@ -138,7 +138,7 @@ func TestComputeDays_DiapersAndChronologicalEntries(t *testing.T) {
 		{FeedingID: "f1", Type: "water", StartedAt: "2026-12-12 09:00", EndedAt: "2026-12-12 09:00", EatenMl: intPtr(30)},
 	}
 
-	days, err := ComputeDays(feedings, diapers, nil, now, loc, i18n.Strings("ru"))
+	days, err := ComputeDays(feedings, diapers, nil, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, days.Today.Diapers.Count)
@@ -162,7 +162,7 @@ func TestComputeDays_DayWindowsUseChildTimezone(t *testing.T) {
 		{FeedingID: "f-yest", Type: "water", StartedAt: "2026-12-11 23:50", EndedAt: "2026-12-11 23:50", EatenMl: intPtr(20)},
 	}
 
-	days, err := ComputeDays(feedings, nil, nil, now, loc, i18n.Strings("ru"))
+	days, err := ComputeDays(feedings, nil, nil, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
 
 	assert.Equal(t, "2026-12-12", days.Today.Date)
@@ -181,9 +181,9 @@ func TestComputeDays_SummariesLocalized(t *testing.T) {
 			LeftMinutes: intPtr(10), RightMinutes: intPtr(15)},
 	}
 
-	ru, err := ComputeDays(feedings, nil, nil, now, loc, i18n.Strings("ru"))
+	ru, err := ComputeDays(feedings, nil, nil, now, now, loc, i18n.Strings("ru"))
 	require.NoError(t, err)
-	en, err := ComputeDays(feedings, nil, nil, now, loc, i18n.Strings("en"))
+	en, err := ComputeDays(feedings, nil, nil, now, now, loc, i18n.Strings("en"))
 	require.NoError(t, err)
 
 	// Entries are chronological: the finished breast first, the open one last.
@@ -192,6 +192,31 @@ func TestComputeDays_SummariesLocalized(t *testing.T) {
 	assert.True(t, ru.Today.Entries[1].Unfinished)
 	assert.Equal(t, "Breast (both) · 10 + 15 min", en.Today.Entries[0].Summary)
 	assert.Equal(t, "Breast (left) · no end time", en.Today.Entries[1].Summary)
+}
+
+func TestComputeDays_PastAnchorPair(t *testing.T) {
+	now, loc := daysNow(t) // 2026-12-12 12:00
+	anchor := time.Date(2026, 12, 8, 9, 0, 0, 0, loc)
+	// A sleep across the pair's midnight: 60 min on the older day, 120 on
+	// the newer one; the newer day is a full day, not a window up to now.
+	sleeps := []Sleep{{
+		SleepID: "s1", Type: "night",
+		StartedAt: "2026-12-07 23:00", EndedAt: "2026-12-08 02:00",
+	}}
+	feedings := []Feeding{
+		{FeedingID: "f1", Type: "water", StartedAt: "2026-12-08 09:00", EndedAt: "2026-12-08 09:00", EatenMl: intPtr(30)},
+	}
+
+	days, err := ComputeDays(feedings, nil, sleeps, now, anchor, loc, i18n.Strings("ru"))
+	require.NoError(t, err)
+
+	assert.Equal(t, "2026-12-08", days.Today.Date)
+	assert.Equal(t, "2026-12-07", days.Yesterday.Date)
+	assert.Equal(t, 60, days.Yesterday.Sleep.TotalMinutes)
+	assert.Equal(t, 120, days.Today.Sleep.TotalMinutes)
+	assert.Equal(t, 1440-120, days.Today.AwakeMinutes, "a past newer day is a full day")
+	assert.Equal(t, 1440-60, days.Yesterday.AwakeMinutes)
+	assert.Equal(t, 1, days.Today.Feedings.Count)
 }
 
 func TestFetchDays_WindowsLimitAndTruncated(t *testing.T) {
@@ -203,7 +228,7 @@ func TestFetchDays_WindowsLimitAndTruncated(t *testing.T) {
 	}}
 	child := config.ChildConfig{ID: "kid", Timezone: "Europe/Minsk"}
 
-	days, err := FetchDays(context.Background(), card, "alice", child, now, i18n.Strings("ru"))
+	days, err := FetchDays(context.Background(), card, "alice", child, now, time.Time{}, i18n.Strings("ru"))
 	require.NoError(t, err)
 
 	assert.True(t, days.Today.Incomplete, "S-35: truncated sets incomplete")

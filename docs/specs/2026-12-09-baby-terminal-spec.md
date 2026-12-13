@@ -119,7 +119,7 @@ Browser PWA  ──HTTPS, cookie──▶  baby-terminal backend (Go)  ──HTT
 | `POST /api/diapers` | `{type, changedAt?, stoolColor?, stoolConsistency?, note?}` | `{diaper}` |
 | `POST /api/sleeps/start` | `{type?: nap\|night\|auto (default auto), place?, startedAt?}` | `{sleep}` |
 | `POST /api/sleeps/finish` | `{endedAt?, wakeups?}` | `{sleep}` |
-| `GET /api/days` | n/a | `{today: DayStats, yesterday: DayStats, generatedAt}` (§5.4) |
+| `GET /api/days` | `?date=YYYY-MM-DD` optional (the newer day of the pair; default today; future → 400) | `{today: DayStats, yesterday: DayStats, generatedAt}` (§5.4) |
 | `DELETE /api/entries/{kind}/{id}` | kind ∈ `feeding\|diaper\|sleep` | `{deleted}` |
 | `GET /api/medcard` | n/a | `{profile, plannedActions, vitalSigns, errors?, generatedAt}` |
 | `POST /api/client-log` | `{events:[{ts, screen, action, child?, details?}]}` (≤50 per call; more → 400) | `204` |
@@ -322,9 +322,11 @@ The backend computes these deterministically in Go, porting the rules of `mirand
 
 **Windows.** A day is `00:00–24:00` in the child's timezone. Today's window ends at `now`.
 
-**Fetches:**
-- `list_feedings` and `list_diapers` with `yesterday..today`;
-- `list_sleeps` with `yesterday-1..today`;
+**Date picker (owner decision 2026-12-13).** `?date=YYYY-MM-DD` selects any pair of days: the picked date is the newer block, the day before it the older one; omitted means today/yesterday (the default). The date is the child's local calendar day; a malformed or future date is `400 BAD_REQUEST`. For a past pair both windows are full days (the newer one does not end at `now`), there is no now-line, and an open sleep's carried tail runs to the day's end. The JSON keys stay `today`/`yesterday`; the actual dates are in `date`. The selection is memory-only (C3) and survives refreshes and writes; "Сегодня" resets it.
+
+**Fetches** (relative to the newer day of the pair):
+- `list_feedings` and `list_diapers` with `newer-1..newer`;
+- `list_sleeps` with `newer-2..newer`;
 - `limit=200` each;
 - `truncated` sets `incomplete=true`.
 
@@ -473,7 +475,9 @@ When `baby-terminal-undo` is on, every successful write shows a toast for 10 s, 
 
 ### 7.3 Day screen
 
-Two visually separate blocks, "Сегодня" (top) and "Вчера" (below, with a muted header) (P4). Each block has:
+A date picker above the blocks (§5.4): a native date input (max = the child's today) selects the newer day of the pair; a "Сегодня" button appears while a custom date is selected and resets to the default. With a custom date the block headers show the localized dates instead of "Сегодня"/"Вчера".
+
+Two visually separate blocks, "Сегодня" (top) and "Вчера" (below, with a muted header) by default (P4). Each block has:
 - summary cards for Еда, Сон and Подгузники;
 - a 24-hour strip chart (sleep bars, feeding dots, diaper ticks, and a now-line today);
 - an entry list. Tapping an entry opens a detail sheet with "Удалить" and, for an unfinished feeding, "Указать окончание". There are no swipe or long-press gestures.

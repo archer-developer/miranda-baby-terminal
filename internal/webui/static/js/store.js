@@ -78,6 +78,7 @@ export function clear() {
   readOnly.clear();
   session = null;
   childId = "";
+  daysDate = "";
   api.setChild("");
 }
 
@@ -94,14 +95,30 @@ export function markReadOnly(child) {
 // plus days when it is already in the store (§5.7).
 const ENDPOINTS = { state: "/api/state", days: "/api/days", medcard: "/api/medcard" };
 
+// The Day screen's selected newer date (?date=, §5.4); "" is the default
+// today/yesterday pair. Memory-only, like the rest of the store (C3).
+let daysDate = "";
+
+export function getDaysDate() {
+  return daysDate;
+}
+
+export function setDaysDate(date) {
+  daysDate = date || "";
+}
+
 export async function refresh(screen) {
-  const path = ENDPOINTS[screen];
+  let path = ENDPOINTS[screen];
   if (!path || !childId) return;
+  const boundDate = screen === "days" ? daysDate : "";
+  if (screen === "days" && daysDate) path += "?date=" + encodeURIComponent(daysDate);
   const boundChild = childId;
   try {
-    const value = await api.get(path, { key: `${boundChild}/${screen}` });
-    // Discard a response for a child other than the current one (§5.5).
+    const value = await api.get(path, { key: `${boundChild}/${screen}/${boundDate}` });
+    // Discard a response for a child other than the current one (§5.5),
+    // or for a days date the user has already navigated away from.
     if (boundChild !== childId) return;
+    if (screen === "days" && boundDate !== daysDate) return;
     set(screen, value);
     return value;
   } catch (err) {

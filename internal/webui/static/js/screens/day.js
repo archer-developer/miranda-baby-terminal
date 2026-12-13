@@ -13,7 +13,7 @@ import { doWrite, afterWrite } from "../write.js";
 import { stepperRow, wireSteppers, toLocalInput, esc } from "../form.js";
 import { showToast } from "../toast.js";
 import { confirmDialog } from "../dialog.js";
-import { t, fmtTime, fmtDateTime, fmtMinutes } from "../i18n.js";
+import { t, fmtTime, fmtDateTime, fmtMinutes, fmtDate } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
 
 const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴" };
@@ -85,10 +85,13 @@ function render() {
       </div>`;
     return;
   }
+  const todayISO = localDate(new Date().toISOString());
+  const custom = store.getDaysDate() !== "";
   container.innerHTML = `
     <div class="mx-auto flex max-w-2xl flex-col gap-6 p-4">
-      ${dayBlock(days.today, true, days.yesterday)}
-      ${dayBlock(days.yesterday, false, days.today)}
+      ${datePicker(todayISO)}
+      ${dayBlock(days.today, days.today.date === todayISO, days.yesterday, true, custom)}
+      ${dayBlock(days.yesterday, false, days.today, false, custom)}
     </div>`;
   for (const btn of container.querySelectorAll("[data-entry]")) {
     btn.addEventListener("click", () => {
@@ -97,15 +100,43 @@ function render() {
       if (entry) openDetailSheet(entry);
     });
   }
+  const dateInput = container.querySelector('input[type="date"]');
+  dateInput?.addEventListener("change", () => pickDate(dateInput.value));
+  container.querySelector(".reset-date")?.addEventListener("click", () => pickDate(""));
 }
 
-function dayBlock(day, isToday, otherDay) {
-  const header = isToday ? t("day_today") : t("day_yesterday");
+// Date picker (owner decision 2026-12-13): any pair of days, not only
+// today/yesterday. The picked date is the newer day of the pair; the
+// second block is always the day before it. "" restores the default.
+function datePicker(todayISO) {
+  const selected = store.getDaysDate() || todayISO;
+  return `
+    <div class="flex items-center gap-2">
+      <input type="date" value="${esc(selected)}" max="${esc(todayISO)}" aria-label="${t("day_date_label")}"
+        class="min-h-11 min-w-0 flex-1 rounded-xl border border-(--color-border-strong) bg-(--color-surface)/70 px-3.5 py-2 text-sm text-(--color-text)" />
+      ${store.getDaysDate() ? `<button type="button" class="reset-date min-h-11 shrink-0 rounded-xl bg-(--color-accent) px-4 py-2 text-sm font-semibold text-(--color-on-accent) transition-opacity hover:opacity-90">${t("day_today")}</button>` : ""}
+    </div>`;
+}
+
+function pickDate(date) {
+  clientlog.log("day_date_pick", { date: date || "today" });
+  store.setDaysDate(date);
+  // Stale-while-revalidate (§5.7): the previous pair stays visible under
+  // the progress bar until the new one arrives; on error it is kept.
+  store.refresh("days").catch((err) => {
+    showToast(t("card_error", err.code || "UNKNOWN"), { type: "error" });
+  });
+}
+
+// isNewer marks the top block of the pair (the only one a carried sleep
+// tail can land in); isToday is the actual today (now-line, open-sleep end).
+function dayBlock(day, isToday, otherDay, isNewer, custom) {
+  const header = custom ? fmtDate(day.date + "T00:00:00") : isToday ? t("day_today") : t("day_yesterday");
   return `
     <section class="${isToday ? "" : "opacity-90"}">
       <div class="mb-2 flex items-center justify-between gap-2 px-1">
         <h2 class="${isToday ? "text-lg font-semibold text-(--color-text)" : "text-base font-medium text-(--color-text-muted)"}">${header}</h2>
-        <span class="text-xs text-(--color-text-faint)">${esc(day.date)}</span>
+        ${custom ? "" : `<span class="text-xs text-(--color-text-faint)">${esc(day.date)}</span>`}
       </div>
       ${day.incomplete ? `<div class="mb-2 rounded-lg bg-(--color-warning-bg)/10 px-3 py-1.5 text-xs font-medium text-(--color-warning-text)">${t("day_incomplete")}</div>` : ""}
       <div class="grid grid-cols-3 gap-2">
@@ -113,7 +144,7 @@ function dayBlock(day, isToday, otherDay) {
         ${sleepCard(day)}
         ${diaperCard(day)}
       </div>
-      ${strip(day, isToday, otherDay)}
+      ${strip(day, isToday, otherDay, isNewer)}
       ${entryList(day, isToday)}
     </section>`;
 }
@@ -162,7 +193,7 @@ function diaperCard(day) {
 
 // --- 24-hour strip ---
 
-function sleepIntervals(day, isToday, otherDay) {
+function sleepIntervals(day, isToday, otherDay, isNewer) {
   const intervals = [];
   const onDay = (iso) => localDate(iso) === day.date;
   for (const e of day.entries) {
@@ -175,16 +206,18 @@ function sleepIntervals(day, isToday, otherDay) {
   }
   // The carried tail of a sleep that started the previous day: its minutes
   // belong to this day too (§5.4 overlap split), so the strip shows them.
-  // Only the Today block may scan the other day's entries: a sleep started
-  // today never overlaps yesterday, and an open nap there used to pass the
-  // crosses check (!endedAt) and paint a full-width [0, 1440] bar over the
-  // whole Yesterday strip (found in production 2026-12-13).
-  if (otherDay && isToday) {
+  // Only the newer block of the pair may scan the other day's entries: a
+  // sleep started on the newer day never overlaps the older one, and an
+  // open nap there used to pass the crosses check (!endedAt) and paint a
+  // full-width [0, 1440] bar over the whole older strip (found in
+  // production 2026-12-13). An open tail runs to now on the actual today,
+  // and to the day's end on a past pair.
+  if (otherDay && isNewer) {
     for (const e of otherDay.entries) {
       if (e.kind !== "sleep" || onDay(e.startedAt)) continue;
       const crosses = !e.endedAt || onDay(e.endedAt);
       if (!crosses) continue;
-      const end = e.endedAt ? localMinutes(e.endedAt) : localMinutes(new Date().toISOString());
+      const end = e.endedAt ? localMinutes(e.endedAt) : isToday ? localMinutes(new Date().toISOString()) : 1440;
       if (end > 0) intervals.push([0, Math.max(end, 3)]);
     }
   }
@@ -207,9 +240,9 @@ function feedingSpans(day) {
   return spans;
 }
 
-function strip(day, isToday, otherDay) {
+function strip(day, isToday, otherDay, isNewer) {
   const pct = (min) => (Math.min(1440, Math.max(0, min)) / 1440) * 100;
-  const bars = sleepIntervals(day, isToday, otherDay)
+  const bars = sleepIntervals(day, isToday, otherDay, isNewer)
     .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
   // Sleep and feeding share one bar track: they cannot happen at the same

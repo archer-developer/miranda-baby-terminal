@@ -72,10 +72,35 @@ func (s *Server) handleDays(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ?date=YYYY-MM-DD selects the newer day of the pair (date/date-1);
+	// omitted means today/yesterday. The date is the child's local calendar
+	// day; future days have no data and are rejected.
+	now := time.Now()
+	var anchor time.Time
+	if d := r.URL.Query().Get("date"); d != "" {
+		loc, err := time.LoadLocation(child.Timezone)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL", "bad child timezone")
+			return
+		}
+		parsed, err := time.ParseInLocation("2006-01-02", d, loc)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "date must be YYYY-MM-DD")
+			return
+		}
+		local := now.In(loc)
+		todayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+		if parsed.After(todayStart) {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "date must not be in the future")
+			return
+		}
+		anchor = parsed
+	}
+
 	// Entry summaries are localized server-side from the shared catalog;
 	// the language is the device cookie, else Accept-Language, else ru.
 	lang := i18n.Resolve(cookieValue(r, i18n.LangCookie), r.Header.Get("Accept-Language"))
-	days, err := journal.FetchDays(r.Context(), s.card, sess.User.Username, child, time.Now(), i18n.Strings(lang))
+	days, err := journal.FetchDays(r.Context(), s.card, sess.User.Username, child, now, anchor, i18n.Strings(lang))
 	if err != nil {
 		writeCardError(w, err, false)
 		return

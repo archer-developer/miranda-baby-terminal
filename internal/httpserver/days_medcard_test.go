@@ -208,3 +208,52 @@ func TestMedcard_CardDown_502(t *testing.T) {
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.Equal(t, "UPSTREAM_UNAVAILABLE", errorCode(t, rec))
 }
+
+func TestDays_DateParamShiftsPairAndWindows(t *testing.T) {
+	env := newTestEnv(t, kidChildren())
+	anchor := minskNow(t).AddDate(0, 0, -5)
+	day := func(offset int) string { return anchor.AddDate(0, 0, offset).Format("2006-01-02") }
+	env.card.lists["medical.list_sleeps"] = []any{
+		map[string]any{"sleepId": "s1", "type": "night", "startedAt": day(-1) + " 22:00", "endedAt": day(0) + " 01:00"},
+	}
+
+	rec := doJSON(t, env.handler, http.MethodGet, "/api/days?child=kid&date="+day(0), "", authCookie())
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var days struct {
+		Today struct {
+			Date         string `json:"date"`
+			AwakeMinutes int    `json:"awakeMinutes"`
+			Sleep        struct {
+				TotalMinutes int `json:"totalMinutes"`
+			} `json:"sleep"`
+		} `json:"today"`
+		Yesterday struct {
+			Date  string `json:"date"`
+			Sleep struct {
+				TotalMinutes int `json:"totalMinutes"`
+			} `json:"sleep"`
+		} `json:"yesterday"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &days))
+	assert.Equal(t, day(0), days.Today.Date)
+	assert.Equal(t, day(-1), days.Yesterday.Date)
+	assert.Equal(t, 120, days.Yesterday.Sleep.TotalMinutes)
+	assert.Equal(t, 60, days.Today.Sleep.TotalMinutes)
+	assert.Equal(t, 1440-60, days.Today.AwakeMinutes, "a past newer day is a full day, not up to now")
+
+	calls := env.card.callsFor("medical.list_sleeps")
+	require.Len(t, calls, 1)
+	assert.Equal(t, day(-2), calls[0].args["from"])
+	assert.Equal(t, day(0), calls[0].args["to"])
+}
+
+func TestDays_DateParamValidation(t *testing.T) {
+	env := newTestEnv(t, kidChildren())
+	tomorrow := minskNow(t).AddDate(0, 0, 1).Format("2006-01-02")
+	for _, q := range []string{"date=2026-13-99", "date=tomorrow", "date=" + tomorrow} {
+		rec := doJSON(t, env.handler, http.MethodGet, "/api/days?child=kid&"+q, "", authCookie())
+		assert.Equal(t, http.StatusBadRequest, rec.Code, q)
+		assert.Equal(t, "BAD_REQUEST", errorCode(t, rec), q)
+	}
+}

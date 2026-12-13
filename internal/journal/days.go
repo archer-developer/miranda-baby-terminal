@@ -29,8 +29,10 @@ import (
 // sets incomplete on both days.
 const daysListLimit = 200
 
-// Days is GET /api/days: today's window ends at now, yesterday is a full
-// local day (spec §5.4).
+// Days is GET /api/days: a pair of local days, newer first. By default the
+// pair is today/yesterday and the newer window ends at now; with ?date= the
+// pair is date/date-1 and both windows are full days (spec §5.4). The JSON
+// keys stay today/yesterday — the client reads the actual dates from date.
 type Days struct {
 	Today       DayStats `json:"today"`
 	Yesterday   DayStats `json:"yesterday"`
@@ -109,11 +111,20 @@ type DayEntry struct {
 
 // ComputeDays derives both days from card entries (newest first) and the
 // current time in the child's zone. Pure: strings is the i18n catalog used
-// for entry summaries.
-func ComputeDays(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now time.Time, loc *time.Location, strings map[string]string) (Days, error) {
+// for entry summaries. anchor selects the newer day of the pair (any time
+// inside it); zero means now, i.e. the default today/yesterday pair. For a
+// past anchor the newer window is the full day, not up to now.
+func ComputeDays(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now, anchor time.Time, loc *time.Location, strings map[string]string) (Days, error) {
 	local := now.In(loc)
+	if !anchor.IsZero() {
+		local = anchor.In(loc)
+	}
 	todayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	yesterdayStart := todayStart.AddDate(0, 0, -1)
+	newerEnd := todayStart.AddDate(0, 0, 1)
+	if now.Before(newerEnd) {
+		newerEnd = now
+	}
 
 	today := newDayStats(todayStart.Format("2006-01-02"))
 	yesterday := newDayStats(yesterdayStart.Format("2006-01-02"))
@@ -171,7 +182,7 @@ func ComputeDays(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now time.
 		if err != nil {
 			return Days{}, err
 		}
-		if err := addSleep(&today, &yesterday, s, started, todayStart, yesterdayStart, now, loc, strings); err != nil {
+		if err := addSleep(&today, &yesterday, s, started, todayStart, yesterdayStart, now, newerEnd, loc, strings); err != nil {
 			return Days{}, err
 		}
 	}
@@ -182,7 +193,7 @@ func ComputeDays(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now time.
 
 	// Awake = window minutes − sleep minutes in the window (S-36). The
 	// windows use real durations, so a DST day stays correct.
-	today.AwakeMinutes = max(0, int(now.Sub(todayStart)/time.Minute)-today.Sleep.TotalMinutes)
+	today.AwakeMinutes = max(0, int(newerEnd.Sub(todayStart)/time.Minute)-today.Sleep.TotalMinutes)
 	yesterday.AwakeMinutes = max(0, int(todayStart.Sub(yesterdayStart)/time.Minute)-yesterday.Sleep.TotalMinutes)
 
 	return Days{
@@ -271,7 +282,9 @@ func addFeeding(day *DayStats, f Feeding, started, now time.Time, loc *time.Loca
 // addSleep applies the providers' split rule: minutes go to every day the
 // sleep overlaps, count and longest to the day it started. An open sleep
 // runs to now (capped at 16 h); a stale one adds nothing (S-29, S-33).
-func addSleep(today, yesterday *DayStats, s Sleep, started, todayStart, yesterdayStart, now time.Time, loc *time.Location, strings map[string]string) error {
+// newerEnd bounds the newer day's window: now for the actual today, the
+// day's end for a past ?date= pair.
+func addSleep(today, yesterday *DayStats, s Sleep, started, todayStart, yesterdayStart, now, newerEnd time.Time, loc *time.Location, strings map[string]string) error {
 	end := now
 	open := s.EndedAt == ""
 	if !open {
@@ -297,7 +310,7 @@ func addSleep(today, yesterday *DayStats, s Sleep, started, todayStart, yesterda
 			day      *DayStats
 			from, to time.Time
 		}{
-			{today, todayStart, now},
+			{today, todayStart, newerEnd},
 			{yesterday, yesterdayStart, todayStart},
 		} {
 			m := overlapMinutes(started, end, w.from, w.to)
@@ -472,12 +485,16 @@ func joinSummary(head string, details []string) string {
 // FetchDays pulls the §5.4 windows and computes both days: feedings and
 // diapers yesterday..today, sleeps yesterday-1..today (a sleep that began
 // the night before yesterday can still have minutes in yesterday, S-34).
-func FetchDays(ctx context.Context, card CardClient, userID string, child config.ChildConfig, now time.Time, catalog map[string]string) (Days, error) {
+// anchor selects the newer day (?date=); zero means the default today.
+func FetchDays(ctx context.Context, card CardClient, userID string, child config.ChildConfig, now, anchor time.Time, catalog map[string]string) (Days, error) {
 	loc, err := time.LoadLocation(child.Timezone)
 	if err != nil {
 		return Days{}, fmt.Errorf("journal: child %s timezone: %w", child.ID, err)
 	}
 	today := now.In(loc)
+	if !anchor.IsZero() {
+		today = anchor.In(loc)
+	}
 	day := func(offset int) string { return today.AddDate(0, 0, offset).Format("2006-01-02") }
 
 	feedings, feedingsTruncated, err := ListFeedings(ctx, card, userID, child.ID, day(-1), day(0), daysListLimit)
@@ -493,7 +510,7 @@ func FetchDays(ctx context.Context, card CardClient, userID string, child config
 		return Days{}, err
 	}
 
-	days, err := ComputeDays(feedings, diapers, sleeps, now, loc, catalog)
+	days, err := ComputeDays(feedings, diapers, sleeps, now, anchor, loc, catalog)
 	if err != nil {
 		return Days{}, err
 	}
