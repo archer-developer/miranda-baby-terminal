@@ -279,3 +279,8 @@ func TestLibSubscriber_NoDoubleMailto(t *testing.T) {
 	assert.Equal(t, "me@example.com", libSubscriber("mailto:me@example.com"), "the library re-adds mailto:")
 	assert.Equal(t, "https://baby.example.com", libSubscriber("https://baby.example.com"))
 }
+
+func TestEndpointHost_NeverTheFullEndpoint(t *testing.T) {
+	assert.Equal(t, "web.push.apple.com", endpointHost("https://web.push.apple.com/secret-token"))
+	assert.Empty(t, endpointHost("://bad"))
+}

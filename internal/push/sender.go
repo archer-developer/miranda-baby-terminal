@@ -54,13 +54,15 @@ func (s *webPushSender) Send(ctx context.Context, sub Subscription, payload []by
 		return false, fmt.Errorf("push/Send: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	// The reason (e.g. Apple's {"reason":"BadJwtToken"}) is what makes a 403
+	// diagnosable; push services return short, non-secret bodies.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 
 	switch {
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 		return true, nil
 	case resp.StatusCode >= 300:
-		return false, fmt.Errorf("push/Send: push service answered %d", resp.StatusCode)
+		return false, fmt.Errorf("push/Send: push service answered %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return false, nil
 }

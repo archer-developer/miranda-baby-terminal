@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/url"
 	"slices"
 	"time"
 
@@ -217,6 +218,15 @@ func (n *Notifier) deliver(ctx context.Context, sub Subscription, child config.C
 			n.Logger.Warn("push: drop expired subscription", "error", derr)
 		}
 	case err != nil:
-		n.Logger.Warn("push: send failed", "user", sub.User, "error", err)
+		// Host only: the endpoint URL itself is a capability, never logged.
+		n.Logger.Warn("push: send failed", "user", sub.User, "service", endpointHost(sub.Endpoint), "error", err)
 	}
+}
+
+func endpointHost(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
