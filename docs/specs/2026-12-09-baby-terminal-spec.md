@@ -425,7 +425,7 @@ No background polling. The live channel is push, not polling; when it is down th
 
 ### 5.9 Undo (D3)
 
-When `baby-terminal-undo` is on, every successful write shows a toast for 10 s, e.g. "✓ Подгузник записан · Отменить". Tapping "Отменить" reverts the action:
+When `baby-terminal-undo` is on, every successful write shows a toast for 10 s, e.g. "Подгузник записан · Отменить" (the toast draws its own check icon; the text carries none). Tapping "Отменить" reverts the action:
 
 | Action | Revert |
 |---|---|
