@@ -274,3 +274,8 @@ func TestRun_HandlesChangedSignalsUntilCancelled(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestLibSubscriber_NoDoubleMailto(t *testing.T) {
+	assert.Equal(t, "me@example.com", libSubscriber("mailto:me@example.com"), "the library re-adds mailto:")
+	assert.Equal(t, "https://baby.example.com", libSubscriber("https://baby.example.com"))
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -43,7 +44,7 @@ func (s *webPushSender) Send(ctx context.Context, sub Subscription, payload []by
 		Keys:     webpush.Keys{P256dh: sub.P256dh, Auth: sub.Auth},
 	}, &webpush.Options{
 		HTTPClient:      s.client,
-		Subscriber:      s.vapid.Subject,
+		Subscriber:      libSubscriber(s.vapid.Subject),
 		VAPIDPublicKey:  s.vapid.PublicKey,
 		VAPIDPrivateKey: s.vapid.PrivateKey,
 		TTL:             3600,
@@ -62,6 +63,15 @@ func (s *webPushSender) Send(ctx context.Context, sub Subscription, payload []by
 		return false, fmt.Errorf("push/Send: push service answered %d", resp.StatusCode)
 	}
 	return false, nil
+}
+
+// libSubscriber adapts the configured contact claim to what webpush-go
+// expects: the library prepends "mailto:" to anything that is not an https:
+// URL, so a "mailto:" subject would reach the push service as
+// "mailto:mailto:…". FCM tolerates that; Apple's push service rejects the
+// token with 403 BadJwtToken.
+func libSubscriber(subject string) string {
+	return strings.TrimPrefix(subject, "mailto:")
 }
 
 // GenerateVAPID creates a fresh key pair for `-gen-vapid`.
