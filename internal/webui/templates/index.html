@@ -9,7 +9,7 @@
   <style>html.fouc-lock { visibility: hidden; }</style>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>{{.Strings.app_name}}</title>
-  <meta name="theme-color" id="theme-color-meta" content="#f8fafc" />
+  <meta name="theme-color" id="theme-color-meta" content="#0f172a" />
   <script>
     // Capture beforeinstallprompt before any deferred module runs — the
     // event can fire during page load; pwa.js picks it up via _pwaPrompt
@@ -26,10 +26,12 @@
       try {
         var STORAGE_KEY = "baby-terminal-theme";
         var stored = localStorage.getItem(STORAGE_KEY);
-        var dark = stored ? stored === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var dark = stored ? stored === "dark" : true; // dark until the first toggle
         document.documentElement.classList.toggle("dark", dark);
         document.getElementById("theme-color-meta").content = dark ? "#0f172a" : "#f8fafc";
-      } catch (e) {}
+      } catch (e) {
+        document.documentElement.classList.add("dark"); // restricted storage: dark default
+      }
     })();
   </script>
   <script>

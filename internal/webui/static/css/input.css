@@ -2,7 +2,7 @@
 
 /* The terminal's theme mechanism is Miranda's: a `.dark` class on <html>
    set before first paint by an inline script in each shell (localStorage
-   baby-terminal-theme, falling back to prefers-color-scheme), so `dark:`
+   baby-terminal-theme, defaulting to dark), so `dark:`
    utilities key off the class, not the OS preference (spec §7.6). */
 @custom-variant dark (&:where(.dark, .dark *));
 

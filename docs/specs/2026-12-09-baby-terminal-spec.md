@@ -519,7 +519,7 @@ The offline banner and the 502 banner are never shown together. Offline wins.
 
 - **Mechanism:** Miranda's two-state toggle mechanism:
   - the `.dark` class on `<html>`;
-  - the inline pre-paint script in both shells, which falls back to `prefers-color-scheme` until the first toggle;
+  - the inline pre-paint script in both shells, which defaults to dark until the first toggle (owner decision 2026-12-17; the OS preference is ignored);
   - the `fouc-lock`.
   The storage key is `baby-terminal-theme`.
 - **Tokens:** Miranda's semantic tokens, plus `--color-feed`, `--color-sleep` and `--color-diaper` in light and dark variants.

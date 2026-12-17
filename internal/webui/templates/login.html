@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>{{.Strings.login_title}}</title>
-  <meta name="theme-color" id="theme-color-meta" content="#f8fafc" />
+  <meta name="theme-color" id="theme-color-meta" content="#0f172a" />
   <script>
     // Pre-paint theme: .dark on <html> + theme-color meta, synchronously
     // before the stylesheet loads (modules are deferred — too late).
@@ -14,11 +14,11 @@
       try {
         var STORAGE_KEY = "baby-terminal-theme";
         var stored = localStorage.getItem(STORAGE_KEY);
-        var dark = stored ? stored === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var dark = stored ? stored === "dark" : true; // dark until the first toggle
         document.documentElement.classList.toggle("dark", dark);
         document.getElementById("theme-color-meta").content = dark ? "#0f172a" : "#f8fafc";
       } catch (e) {
-        /* restricted contexts fall through to the light default */
+        document.documentElement.classList.add("dark"); // restricted storage: dark default
       }
     })();
   </script>
