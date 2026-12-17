@@ -4,8 +4,12 @@
 //   401            → "baby:unauthorized" (re-login overlay, S-56)
 //   403 NO_ACCESS  → "baby:readonly" for write routes (S-50)
 //   502            → "baby:upstream" down/up (§7.5 banner)
+// Every request carries X-Device-Id (device.js) so the backend can skip the
+// writing device when it sends push notifications.
 // The login page does NOT import this module: its own 401s (wrong
 // password) must stay on the page, miranda's auth-fetch split.
+
+import { deviceId } from "./device.js";
 
 let childId = "";
 let inFlight = 0;
@@ -61,7 +65,10 @@ export async function request(method, path, { body, key, write = false } = {}) {
     try {
       res = await fetch(url, {
         method,
-        headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+        headers: {
+          "X-Device-Id": deviceId(),
+          ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });

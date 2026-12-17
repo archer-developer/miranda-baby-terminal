@@ -205,5 +205,17 @@
   "duration.hm": "%d h %d min",
   "summary.breastBoth": "%d + %d min",
   "entry.unfinished": "no end time",
-  "entry.noWake": "no wake-up time"
+  "entry.noWake": "no wake-up time",
+  "push_feeding_started": "Feeding started",
+  "push_feeding_finished": "Feeding finished",
+  "push_sleep_started": "Fell asleep",
+  "push_sleep_finished": "Woke up",
+  "push_diaper_changed": "Diaper changed",
+  "settings_push": "Notifications",
+  "settings_push_hint": "A notification when someone starts or finishes a feeding or sleep, or changes a diaper — from any device or by voice",
+  "settings_push_enable": "Notify me on this device",
+  "settings_push_unsupported": "This browser can't show notifications. On iPhone, add the app to the Home Screen first.",
+  "settings_push_denied": "Notifications are blocked for this site. Allow them in the browser settings.",
+  "settings_push_unavailable": "Notifications are not set up on the server",
+  "settings_push_error": "Couldn't change the notification setting. Try again"
 }

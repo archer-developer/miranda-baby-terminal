@@ -320,6 +320,7 @@ type testEnv struct {
 	cardReqs *atomic.Int64
 	logs     *bytes.Buffer
 	push     PushSource // nil by default; ws_test.go sets it before newTestEnv builds the handler
+	pusher   Pusher     // nil by default; push_test.go sets it via newTestEnvWithPusher
 }
 
 func newTestEnv(t *testing.T, children []config.ChildConfig) *testEnv {
@@ -329,11 +330,22 @@ func newTestEnv(t *testing.T, children []config.ChildConfig) *testEnv {
 
 func newTestEnvWithPush(t *testing.T, children []config.ChildConfig, push PushSource) *testEnv {
 	t.Helper()
+	return newTestEnvFull(t, children, push, nil)
+}
+
+func newTestEnvWithPusher(t *testing.T, children []config.ChildConfig, pusher Pusher) *testEnv {
+	t.Helper()
+	return newTestEnvFull(t, children, nil, pusher)
+}
+
+func newTestEnvFull(t *testing.T, children []config.ChildConfig, push PushSource, pusher Pusher) *testEnv {
+	t.Helper()
 	env := &testEnv{
-		auth: &fakeAuth{loggedOut: make(map[string]bool)},
-		card: &fakeCard{errCode: make(map[string]string), lists: make(map[string][]any)},
-		logs: &bytes.Buffer{},
-		push: push,
+		auth:   &fakeAuth{loggedOut: make(map[string]bool)},
+		card:   &fakeCard{errCode: make(map[string]string), lists: make(map[string][]any)},
+		logs:   &bytes.Buffer{},
+		push:   push,
+		pusher: pusher,
 	}
 	env.cardReqs = &env.card.requests
 	logger := slog.New(slog.NewTextHandler(env.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -357,7 +369,11 @@ func newTestEnvWithPush(t *testing.T, children []config.ChildConfig, push PushSo
 	cfg := config.Default()
 	cfg.PublicOrigin = "https://baby.example.com"
 	cfg.Children = children
-	env.handler = New(cfg, auth, card, env.push, logger)
+	var opts []Option
+	if env.pusher != nil {
+		opts = append(opts, WithPusher(env.pusher))
+	}
+	env.handler = New(cfg, auth, card, env.push, logger, opts...)
 	return env
 }
 

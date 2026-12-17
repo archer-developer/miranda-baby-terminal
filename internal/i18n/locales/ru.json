@@ -205,5 +205,17 @@
   "duration.hm": "%d ч %d мин",
   "summary.breastBoth": "%d + %d мин",
   "entry.unfinished": "без окончания",
-  "entry.noWake": "без пробуждения"
+  "entry.noWake": "без пробуждения",
+  "push_feeding_started": "Началось кормление",
+  "push_feeding_finished": "Кормление закончено",
+  "push_sleep_started": "Уснул",
+  "push_sleep_finished": "Проснулся",
+  "push_diaper_changed": "Сменили подгузник",
+  "settings_push": "Уведомления",
+  "settings_push_hint": "Уведомление, когда кто-то начинает или заканчивает кормление или сон, либо меняет подгузник — с любого устройства или голосом",
+  "settings_push_enable": "Уведомлять на этом устройстве",
+  "settings_push_unsupported": "Этот браузер не показывает уведомления. На iPhone сначала добавьте приложение на экран «Домой».",
+  "settings_push_denied": "Уведомления для этого сайта заблокированы. Разрешите их в настройках браузера.",
+  "settings_push_unavailable": "Уведомления на сервере не настроены",
+  "settings_push_error": "Не удалось изменить настройку уведомлений. Попробуйте ещё раз"
 }

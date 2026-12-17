@@ -1,0 +1,74 @@
+package push
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
+)
+
+// sendTimeout bounds one delivery so a slow push service cannot stall the
+// notifier's goroutine.
+const sendTimeout = 10 * time.Second
+
+// Sender delivers one encrypted payload. gone reports that the push service
+// said the subscription no longer exists (404/410) and it should be dropped.
+type Sender interface {
+	Send(ctx context.Context, sub Subscription, payload []byte) (gone bool, err error)
+}
+
+// VAPID is the application-server key pair plus the contact claim.
+type VAPID struct {
+	PublicKey  string
+	PrivateKey string
+	Subject    string
+}
+
+type webPushSender struct {
+	vapid  VAPID
+	client *http.Client
+}
+
+// NewSender builds the production Sender on webpush-go.
+func NewSender(v VAPID) Sender {
+	return &webPushSender{vapid: v, client: &http.Client{Timeout: sendTimeout}}
+}
+
+func (s *webPushSender) Send(ctx context.Context, sub Subscription, payload []byte) (bool, error) {
+	resp, err := webpush.SendNotificationWithContext(ctx, payload, &webpush.Subscription{
+		Endpoint: sub.Endpoint,
+		Keys:     webpush.Keys{P256dh: sub.P256dh, Auth: sub.Auth},
+	}, &webpush.Options{
+		HTTPClient:      s.client,
+		Subscriber:      s.vapid.Subject,
+		VAPIDPublicKey:  s.vapid.PublicKey,
+		VAPIDPrivateKey: s.vapid.PrivateKey,
+		TTL:             3600,
+		Urgency:         webpush.UrgencyHigh,
+	})
+	if err != nil {
+		return false, fmt.Errorf("push/Send: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		return true, nil
+	case resp.StatusCode >= 300:
+		return false, fmt.Errorf("push/Send: push service answered %d", resp.StatusCode)
+	}
+	return false, nil
+}
+
+// GenerateVAPID creates a fresh key pair for `-gen-vapid`.
+func GenerateVAPID() (privateKey, publicKey string, err error) {
+	privateKey, publicKey, err = webpush.GenerateVAPIDKeys()
+	if err != nil {
+		return "", "", fmt.Errorf("push/GenerateVAPID: %w", err)
+	}
+	return privateKey, publicKey, nil
+}

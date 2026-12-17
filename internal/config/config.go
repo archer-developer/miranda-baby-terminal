@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -35,6 +36,7 @@ type Config struct {
 	MedicalCard  MedicalCardConfig `yaml:"medical_card"`
 	Children     []ChildConfig     `yaml:"children"`
 	Logging      LoggingConfig     `yaml:"logging"`
+	Push         PushConfig        `yaml:"push"`
 }
 
 // TLSConfig controls the terminal's own HTTPS listener. In production the
@@ -82,6 +84,19 @@ type LoggingConfig struct {
 	MaxBackups int    `yaml:"max_backups"`
 }
 
+// PushConfig is the Web Push section. Subscriptions are device config, not
+// domain data (spec C3 exception, rev 5), so they get their own SQLite file.
+// Both VAPID keys come from the environment (*_env); Subject is the VAPID
+// contact claim (mailto: or https URL) push services may use to reach the
+// operator.
+type PushConfig struct {
+	Enabled            bool   `yaml:"enabled"`
+	DBPath             string `yaml:"db_path"`
+	VAPIDPublicKeyEnv  string `yaml:"vapid_public_key_env"`
+	VAPIDPrivateKeyEnv string `yaml:"vapid_private_key_env"`
+	Subject            string `yaml:"subject"`
+}
+
 // Default returns the built-in configuration. public_origin and children
 // have no safe default and must come from a real config file.
 func Default() Config {
@@ -104,6 +119,11 @@ func Default() Config {
 		Logging: LoggingConfig{
 			Level: "info",
 			Dir:   "logs",
+		},
+		Push: PushConfig{
+			DBPath:             "data/push.db",
+			VAPIDPublicKeyEnv:  "BABY_TERMINAL_VAPID_PUBLIC_KEY",
+			VAPIDPrivateKeyEnv: "BABY_TERMINAL_VAPID_PRIVATE_KEY",
 		},
 	}
 }
@@ -194,6 +214,17 @@ func (c Config) validate() error {
 	}
 	if c.Logging.MaxSizeMB < 0 || c.Logging.MaxBackups < 0 {
 		return fmt.Errorf("config: logging.max_size_mb and logging.max_backups must not be negative")
+	}
+	if c.Push.Enabled {
+		if c.Push.DBPath == "" {
+			return fmt.Errorf("config: push.db_path must not be empty when push is enabled")
+		}
+		if c.Push.VAPIDPublicKeyEnv == "" || c.Push.VAPIDPrivateKeyEnv == "" {
+			return fmt.Errorf("config: push.vapid_public_key_env and push.vapid_private_key_env must not be empty when push is enabled")
+		}
+		if !strings.HasPrefix(c.Push.Subject, "mailto:") && !strings.HasPrefix(c.Push.Subject, "https://") {
+			return fmt.Errorf("config: push.subject must be a mailto: or https:// contact when push is enabled, got %q", c.Push.Subject)
+		}
 	}
 	return nil
 }

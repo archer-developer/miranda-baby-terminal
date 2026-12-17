@@ -40,8 +40,11 @@ The child's profile, planned actions with overdue ones first, and weight/height 
 ### 👨‍👩‍👧 Several children, family access
 The child switcher shows exactly the children the medical card grants to the logged-in parent — never more. Every entry records who logged it, so both parents see one shared journal.
 
+### 🔔 A nudge when the other parent logs something
+Turn on notifications in Settings and each device gets a push when anyone starts or finishes a feeding or a sleep, or changes a diaper — whether it was tapped in the app or said to Miranda by voice. The device that logged it is not nagged. (Off by default; the server needs a VAPID key pair — see `config/config.yaml.dist`. On iPhone, install the app to the Home Screen first.)
+
 ### 🔐 Grown-up login, vault-grade privacy
-Sign in with a passkey (Face ID / fingerprint) or a password — one method at a time, with a toggle between them. The browser never talks to the auth service or the medical card directly: the backend holds the only tokens, and the terminal stores nothing. All data stays in the medical card on your own server.
+Sign in with a passkey (Face ID / fingerprint) or a password — one method at a time, with a toggle between them. The browser never talks to the auth service or the medical card directly: the backend holds the only tokens, and the terminal stores no baby data (only the push-notification device list). All data stays in the medical card on your own server.
 
 ### 📲 Installs like an app
 Add it to the home screen and it runs full-screen like a native app; an install banner explains how (on iOS — Share → Add to Home Screen). Light and dark themes, three languages (English, Belarusian, Russian), and a Settings screen with the child switcher, language, theme, undo window, build version and a force-refresh button.
@@ -109,6 +112,13 @@ family's private modules; local multi-repo dev uses the workspace `go.work`.
    host-side config/.env/data/logs.
 6. Verify in a browser: login by passkey and by password, the child list
    matches the card's access, a test log appears in Miranda's voice flow.
+
+7. Optional — push notifications (spec §5.11): run
+   `./miranda-baby-terminal -gen-vapid` once and paste the two lines into the
+   host `.env`; set `push.enabled: true` and `push.subject: "mailto:…"` in
+   `config/config.yaml`; restart. Keep the key pair — changing it
+   invalidates every device's subscription. Each parent then turns the
+   toggle on in Settings → Notifications on each device.
 
 Host details are deliberately kept out of this repository.
 

@@ -29,6 +29,7 @@ import (
 	"github.com/archer-developer/miranda-baby-terminal/internal/cardstream"
 	"github.com/archer-developer/miranda-baby-terminal/internal/config"
 	"github.com/archer-developer/miranda-baby-terminal/internal/mcpclient"
+	"github.com/archer-developer/miranda-baby-terminal/internal/push"
 	"github.com/archer-developer/miranda-baby-terminal/internal/webui"
 )
 
@@ -64,13 +65,33 @@ type PushSource interface {
 	Subscribe() (ch <-chan cardstream.Message, unsubscribe func())
 }
 
+// Pusher is the Web Push registration surface (internal/push.Service in
+// production). nil keeps GET /api/push/config (answering enabled:false, so
+// the PWA's toggle says "not set up") and leaves registration unmounted.
+type Pusher interface {
+	PublicKey() string
+	Save(ctx context.Context, sub push.Subscription) error
+	Remove(ctx context.Context, endpoint, user string) error
+	// MarkOrigin notes which device is writing kind for child, so the
+	// notifier skips it (the writer already knows).
+	MarkOrigin(child, kind, user, device string)
+}
+
+// Option customises New/NewServer.
+type Option func(*Server)
+
+// WithPusher mounts the /api/push routes and the write-origin marking.
+func WithPusher(p Pusher) Option { return func(s *Server) { s.pusher = p } }
+
 // Server holds the route tree's dependencies.
 type Server struct {
 	children []config.ChildConfig
 	auth     AuthClient
 	card     CardClient
 	push     PushSource
+	pusher   Pusher
 	logger   *slog.Logger
+	handler  http.Handler
 
 	probesMu sync.Mutex
 	probes   map[string]probeEntry // keyed by the session token's SHA-256
@@ -83,14 +104,26 @@ type probeEntry struct {
 
 // New builds the terminal's HTTP handler. push, when non-nil, mounts
 // GET /ws/state — the live journal-change stream for the PWA (card ADR 015).
-func New(cfg config.Config, auth AuthClient, card CardClient, push PushSource, logger *slog.Logger) http.Handler {
+func New(cfg config.Config, auth AuthClient, card CardClient, source PushSource, logger *slog.Logger, opts ...Option) http.Handler {
+	return NewServer(cfg, auth, card, source, logger, opts...).Handler()
+}
+
+// Handler is the fully wired route tree.
+func (s *Server) Handler() http.Handler { return s.handler }
+
+// NewServer is New for callers that also need the Server itself — main
+// wires the push notifier to its access probe (VisibleChildrenFor).
+func NewServer(cfg config.Config, auth AuthClient, card CardClient, source PushSource, logger *slog.Logger, opts ...Option) *Server {
 	s := &Server{
 		children: cfg.Children,
 		auth:     auth,
 		card:     card,
-		push:     push,
+		push:     source,
 		logger:   logger,
 		probes:   make(map[string]probeEntry),
+	}
+	for _, opt := range opts {
+		opt(s)
 	}
 
 	mux := http.NewServeMux()
@@ -114,6 +147,7 @@ func New(cfg config.Config, auth AuthClient, card CardClient, push PushSource, l
 	if s.push != nil {
 		mux.HandleFunc("GET /ws/state", s.requireSession(s.handleWSState))
 	}
+	s.registerPushRoutes(mux)
 
 	// The PWA shells and static assets (internal/webui). Mounted at "GET /"
 	// so every more specific /api and /healthz pattern above wins; the
@@ -125,7 +159,16 @@ func New(cfg config.Config, auth AuthClient, card CardClient, push PushSource, l
 	}
 	mux.Handle("GET /", webHandler)
 
-	return s.logRequests(mux)
+	s.handler = s.logRequests(mux)
+	return s
+}
+
+// VisibleChildrenFor is the access probe for a user with no browser
+// session — the push notifier asks it per signal. It shares the probe
+// cache (keyed apart from session tokens), so access changes take effect
+// within probeTTL, as they do for /ws/state.
+func (s *Server) VisibleChildrenFor(ctx context.Context, username string) ([]config.ChildConfig, error) {
+	return s.visibleChildren(ctx, username, "push:"+username)
 }
 
 // --- session middleware ---

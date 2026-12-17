@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -31,7 +32,9 @@ import (
 	"github.com/archer-developer/miranda-baby-terminal/internal/config"
 	"github.com/archer-developer/miranda-baby-terminal/internal/envfile"
 	"github.com/archer-developer/miranda-baby-terminal/internal/httpserver"
+	"github.com/archer-developer/miranda-baby-terminal/internal/journal"
 	"github.com/archer-developer/miranda-baby-terminal/internal/mcpclient"
+	"github.com/archer-developer/miranda-baby-terminal/internal/push"
 )
 
 const (
@@ -43,6 +46,16 @@ const (
 )
 
 func main() {
+	genVAPID := flag.Bool("gen-vapid", false, "print a fresh VAPID key pair as .env lines and exit")
+	flag.Parse()
+	if *genVAPID {
+		if err := printVAPID(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	if err := envfile.Load(dotEnvPath); err != nil {
@@ -166,12 +179,68 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	go stream.Run(ctx)
 
-	handler := httpserver.New(cfg, auth, card, stream, logger)
-	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: handler}
+	var opts []httpserver.Option
+	var notifier *push.Notifier
+	if cfg.Push.Enabled {
+		var closePush func()
+		var pusher httpserver.Pusher
+		pusher, notifier, closePush, err = buildPush(cfg, card, logger)
+		if err != nil {
+			return err
+		}
+		defer closePush()
+		opts = append(opts, httpserver.WithPusher(pusher))
+	}
+
+	server := httpserver.NewServer(cfg, auth, card, stream, logger, opts...)
+	if notifier != nil {
+		notifier.Visible = server.VisibleChildrenFor
+		go notifier.Run(ctx, stream)
+	}
+	httpServer := &http.Server{Addr: cfg.HTTPAddr, Handler: server.Handler()}
 
 	logger.Info("baby-terminal ready", "addr", cfg.HTTPAddr, "public_origin", cfg.PublicOrigin)
 
 	return serveUntilInterrupted(ctx, httpServer, logger)
+}
+
+// buildPush opens the subscription store and wires the Web Push service and
+// notifier. The notifier's access probe (Visible) is the HTTP server's, so
+// the caller sets it once the server exists. Both VAPID keys must be
+// present: an enabled feature with a missing key fails at startup, not at
+// the first notification.
+func buildPush(cfg config.Config, card *mcpclient.Client, logger *slog.Logger) (*push.Service, *push.Notifier, func(), error) {
+	pub := os.Getenv(cfg.Push.VAPIDPublicKeyEnv)
+	priv := os.Getenv(cfg.Push.VAPIDPrivateKeyEnv)
+	if pub == "" || priv == "" {
+		return nil, nil, nil, fmt.Errorf("main: push is enabled but %s / %s are not both set — generate them with -gen-vapid", cfg.Push.VAPIDPublicKeyEnv, cfg.Push.VAPIDPrivateKeyEnv)
+	}
+	store, err := push.OpenStore(cfg.Push.DBPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	origins := push.NewOrigins()
+	notifier := push.NewNotifier(push.Deps{
+		Store:    store,
+		Sender:   push.NewSender(push.VAPID{PublicKey: pub, PrivateKey: priv, Subject: cfg.Push.Subject}),
+		Origins:  origins,
+		Children: cfg.Children,
+		State: func(ctx context.Context, userID string, child config.ChildConfig) (journal.State, error) {
+			return journal.FetchState(ctx, card, userID, child, time.Now())
+		},
+		Logger: logger,
+	})
+	return push.NewService(store, origins, pub), notifier, func() { _ = store.Close() }, nil
+}
+
+// printVAPID writes a fresh key pair as ready-to-paste .env lines.
+func printVAPID(w io.Writer) error {
+	priv, pub, err := push.GenerateVAPID()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "BABY_TERMINAL_VAPID_PUBLIC_KEY=%s\nBABY_TERMINAL_VAPID_PRIVATE_KEY=%s\n", pub, priv)
+	return err
 }
 
 func serveUntilInterrupted(ctx context.Context, httpServer *http.Server, logger *slog.Logger) error {

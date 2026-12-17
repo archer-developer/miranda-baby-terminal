@@ -4,11 +4,12 @@ A phone-first PWA + Go backend (BFF) for parents to log feedings, diaper
 changes and sleep with one tap, even at night, and to see the child's day
 and medical card. Part of the Miranda family; the product requirements are
 `docs/prd/index.md` and the binding contract is
-`docs/specs/2026-12-09-baby-terminal-spec.md` (78 acceptance items, S-*,
-spec rev 4). Family-wide rules: the workspace `STANDARDS.md` (synced copy
+`docs/specs/2026-12-09-baby-terminal-spec.md` (88 acceptance items, S-*,
+spec rev 5). Family-wide rules: the workspace `STANDARDS.md` (synced copy
 in this repo) and `miranda-service-skeleton`'s CLAUDE.md.
 
-**Current state:** live and owner-confirmed (deployed since 2026-12-12,
+**Current state (push added 2026-12-17, spec rev 5, not yet deployed or
+phone-verified; enabling needs VAPID keys + `push.*` config on the host):** live and owner-confirmed (deployed since 2026-12-12,
 host archer@miranda behind the nginx-proxy container at
 baby.miranda.phoenixfw.net) — the full §3.2 API (auth relays, session
 middleware, state/days/medcard/journal routes, /ws/state) and the PWA
@@ -34,9 +35,12 @@ plain net/http + ServeMux; manual wiring in main.go; testify only;
   `go list -deps` test pins this (S-23). Only the spec §3.4 medical-card
   tools are called, enforced client-side before any network call (S-22) and
   server-side by the card's per-token allowlist.
-- **No domain storage (C3).** No database file. Backend memory holds only
-  the introspection cache (≤60 s) and the MCP session; the browser stores
-  only the §4.1 preference keys. The service worker is network-only.
+- **No baby-data storage (C3).** Nothing about the child is ever persisted:
+  the card is the single source of truth. The one storage exception is the
+  push-subscription SQLite file (`data/push.db`, device endpoints/keys only —
+  spec rev 5, §5.11). Backend memory holds the introspection cache (≤60 s),
+  the MCP session and a ≤15 s write-origin hint; the browser stores only the
+  §4.1 preference keys. The service worker caches nothing.
 - **Identity is the backend's job (§5.1).** `userId` is always the
   miranda-auth-verified username; `subjectId` always a configured child.
   The browser can only pick a configured child. Access decisions belong to
@@ -78,6 +82,13 @@ Browser PWA ──HTTPS, cookie──▶ this backend ──HTTPS, client token�
   (mcpclient.HTTPClient), reconnect with capped backoff and Last-Event-ID,
   `resync` broadcast on any disconnect. Messages are thin invalidation
   signals; the BFF still holds no domain data (C3) — the browser refetches.
+- `internal/push` — Web Push (spec §5.11): the SQLite subscription store
+  (pure-Go modernc, device config only), the Notifier (a second subscriber
+  of cardstream next to /ws/state: classifies started/finished from the live
+  card state, probes each user's access per signal, skips the writing
+  device via Origins, localises per subscription, drops 404/410 endpoints),
+  and the webpush-go sender. Wired in main.go only when `push.enabled`;
+  `-gen-vapid` prints a key pair.
 - `internal/authclient` — miranda-auth relay: password/passkey login,
   introspect with ≤60 s cache + generation-counter eviction, Info (60 s
   cache), pinned TLS.
@@ -132,9 +143,9 @@ equals the card's (§5.1). See README.md.
 - **A database** — the medical card is the single source of truth (C3).
 - **Offline queueing / offline app shell** — online-only; the offline banner
   disables writes (§7.5).
-- **Push notifications** — no push handlers in the service worker. Live
-  updates while the app is open are a different mechanism: the /ws/state
-  journal-change stream (spec rev 4, card ADR 015), not browser push.
+- **Reminders** — no scheduled/time-based notifications. Event push
+  (start/finish feeding or sleep, diaper) exists (§5.11); live updates while
+  the app is open remain the /ws/state stream, a separate mechanism.
 - **Account management** — passkey/password management stays in Miranda's
   Profile screen.
 - **Editing finished entries** — delete and re-log only; `edit_last_sleep`

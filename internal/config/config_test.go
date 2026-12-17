@@ -216,3 +216,21 @@ medical_card:
 		})
 	}
 }
+
+func TestLoad_PushDisabledByDefault(t *testing.T) {
+	cfg, err := Load(writeConfig(t, validYAML))
+	require.NoError(t, err)
+
+	assert.False(t, cfg.Push.Enabled)
+	assert.Equal(t, "data/push.db", cfg.Push.DBPath)
+}
+
+func TestLoad_PushEnabledNeedsSubject(t *testing.T) {
+	_, err := Load(writeConfig(t, validYAML+"push:\n  enabled: true\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "push.subject")
+
+	cfg, err := Load(writeConfig(t, validYAML+"push:\n  enabled: true\n  subject: \"mailto:me@example.com\"\n"))
+	require.NoError(t, err)
+	assert.True(t, cfg.Push.Enabled)
+}

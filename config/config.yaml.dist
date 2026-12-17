@@ -73,3 +73,18 @@ logging:
   # 0 means no rotation (a plain append-only file).
   max_size_mb: 0
   max_backups: 0
+
+# Web Push notifications (spec rev 5): a push when anyone starts/finishes a
+# feeding or sleep or logs a diaper change, whatever the source (PWA, voice,
+# card). Subscriptions live in their own SQLite file — device config, not
+# baby data (C3 only forbids duplicating the medical card's data).
+push:
+  enabled: false
+  db_path: "data/push.db"
+  # Names of the env vars holding the VAPID key pair. Generate once with:
+  #   ./miranda-baby-terminal -gen-vapid
+  vapid_public_key_env: "BABY_TERMINAL_VAPID_PUBLIC_KEY"
+  vapid_private_key_env: "BABY_TERMINAL_VAPID_PRIVATE_KEY"
+  # Required when enabled: contact claim sent to push services,
+  # "mailto:you@example.com" or an https URL.
+  subject: ""

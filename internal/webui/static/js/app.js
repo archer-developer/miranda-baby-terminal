@@ -8,6 +8,7 @@ import * as router from "./router.js";
 import * as theme from "./theme.js";
 import * as clientlog from "./clientlog.js";
 import * as realtime from "./realtime.js";
+import * as push from "./push.js";
 import * as sheet from "./sheet.js";
 import * as undo from "./undo.js";
 import { showToast } from "./toast.js";
@@ -185,6 +186,7 @@ function showReLogin() {
     }
     refreshCurrent();
     realtime.start();
+    push.sync();
   };
 
   wrap.querySelector(".relogin-form").addEventListener("submit", async (e) => {
@@ -223,6 +225,13 @@ function renderNoAccess() {
 export async function logout() {
   clientlog.log("logout");
   realtime.stop();
+  try {
+    // While the session is still valid: stop this device's notifications
+    // for the signing-out user (a shared device must not keep them).
+    await push.disable();
+  } catch {
+    /* best effort — a stale registration only costs a harmless push */
+  }
   try {
     await api.post("/api/auth/logout", {});
   } catch {
@@ -314,6 +323,7 @@ async function boot() {
   }
   router.start();
   realtime.start();
+  push.sync();
 }
 
 boot();

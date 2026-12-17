@@ -2,6 +2,7 @@ package cardstream_test
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -74,7 +75,11 @@ func TestStream_ChangedFilteredAndResync(t *testing.T) {
 		<-r.Context().Done()
 	})
 
-	require.Equal(t, cardstream.Message{Type: "changed", Kind: "feeding", Action: "created", Child: "kid", EntryID: "f1"}, nextMsg(t, ch))
+	msg := nextMsg(t, ch)
+	require.Equal(t, cardstream.Message{Type: "changed", Kind: "feeding", Action: "created", Child: "kid", EntryID: "f1", LoggedBy: "mom"}, msg)
+	raw, err := json.Marshal(msg)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "mom", "the actor is for the push notifier only, never the browser")
 	// The other user's event is dropped client-side too; the resync behind
 	// it proves that.
 	require.Equal(t, cardstream.Message{Type: "resync"}, nextMsg(t, ch))

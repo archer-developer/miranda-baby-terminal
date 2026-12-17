@@ -129,7 +129,7 @@ func TestStatic_VersionedCacheForever(t *testing.T) {
 	assert.NotEqual(t, "public, max-age=31536000, immutable", rec.Header().Get("Cache-Control"))
 }
 
-func TestSwJS_NetworkOnlyNoPush(t *testing.T) {
+func TestSwJS_NetworkOnlyWithPushHandlers(t *testing.T) {
 	h := newHandler(t, fakeInfo{enabled: true})
 	rec := do(t, h, http.MethodGet, "/sw.js")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -137,8 +137,9 @@ func TestSwJS_NetworkOnlyNoPush(t *testing.T) {
 	body := rec.Body.String()
 	assert.Contains(t, body, "fetch(e.request)")
 	assert.NotContains(t, body, "caches.")
-	assert.NotContains(t, body, "addEventListener('push'")
-	assert.NotContains(t, body, "notificationclick")
+	// Push (spec rev 5): handlers exist, but the worker still caches nothing.
+	assert.Contains(t, body, "addEventListener('push'")
+	assert.Contains(t, body, "notificationclick")
 }
 
 func TestManifest_OwnNameAndPortrait(t *testing.T) {

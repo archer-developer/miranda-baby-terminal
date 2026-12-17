@@ -7,7 +7,7 @@
 > - the medical-card changes in §4.2 — shipped; `miranda-medical-card/docs/adr/014-finish-feeding-and-per-token-allowlist.md` (sibling repo)
 >
 > **Tier:** Full
-> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place. Rev 4 (2026-12-13) adds live journal updates: `/ws/state` (§3.2), the push refresh trigger (§5.7) and S-75–S-77, fed by the card's SSE stream (card ADR 015).
+> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place. Rev 4 (2026-12-13) adds live journal updates: `/ws/state` (§3.2), the push refresh trigger (§5.7) and S-75–S-77, fed by the card's SSE stream (card ADR 015). Rev 5 (2026-12-17) adds Web Push (§5.11, S-79–S-88): a notification when anyone starts/finishes a feeding or sleep or logs a diaper change, from the same card signal as `/ws/state`; this reverses the earlier "no push" decision (C1, §7.7, §11) and carves a storage exception out of C3 for push subscriptions (§4.1).
 
 The PRD has no outcome IDs. This spec labels the PRD's items as follows and traces acceptance items to these labels:
 
@@ -20,7 +20,7 @@ The PRD has no outcome IDs. This spec labels the PRD's items as follows and trac
 | P5 | Medical card: vitals, labs, recommendations, vaccinations (analog of the Miranda profile) |
 | C1 | Same technologies as Miranda |
 | C2 | All data via medical-card MCP tools; UI matches tool formats and lets the user give every needed field |
-| C3 | The app stores no data; the medical card is the single source of truth |
+| C3 | The app stores no baby data; the medical card is the single source of truth. Exception (rev 5): device push subscriptions (§4.1) — device config, not a copy of the card's records |
 | C4 | Miranda's design, friendlier and playful |
 | C5 | Light and dark themes |
 | C6 | Auto-refresh on screen open and app resume, plus a manual refresh button |
@@ -112,6 +112,9 @@ Browser PWA  ──HTTPS, cookie──▶  baby-terminal backend (Go)  ──HTT
 | `POST /api/auth/webauthn/finish` | `{challenge_id, credential}` | `{user}` + `Set-Cookie`. Relays `{challenge_id, credential}` unchanged. Never unlocks. The PWA **must not request the PRF extension** (no `extensions.prf` in `navigator.credentials.get()`); if a browser sends PRF results anyway, `miranda-auth` ignores them and logs a warning. |
 | `POST /api/auth/logout` | `{}` | `{}`. Clears the cookie, calls `/v1/logout`, evicts the introspection cache entry. |
 | `GET /api/session` | n/a | `{user, children:[{id, displayName, birthDate, timezone}]}` from config |
+| `GET /api/push/config` | session cookie | `{enabled, publicKey?}` — whether push is configured and the VAPID public key to subscribe with (rev 5, §5.11) |
+| `PUT /api/push/subscription` | session cookie + `X-Device-Id` | Body `{endpoint, keys:{p256dh,auth}, lang}`; registers/refreshes this device for the session user. `204`; `400` for a non-https/IP/localhost endpoint, missing keys or device id. Mounted only when push is enabled. |
+| `DELETE /api/push/subscription` | session cookie | Body `{endpoint}`; removes the session user's registration. `204`. |
 | `GET /ws/state` | session cookie (same gate as `/api/*`) | WebSocket of thin journal-change signals: `{type:"changed", kind, action, child, entryId}` or `{type:"resync"}`. Fed by the card's `GET /events` SSE stream (card ADR 015) via the BFF; a change reaches a connection only if its session can see that child. No replay — the client refetches on every (re)connect. |
 | `GET /api/state` | n/a | `{serverTime, openFeeding?, openSleep?, staleSleep?, lastFeeding?, lastDiaper?, lastSleepEnd?}` (§5.2–5.3) |
 | `POST /api/feedings/start` | `{type: breast\|expressed_milk\|formula, breastSide?, offeredMl?, formulaName?, startedAt?}` | `{feeding}` |
@@ -167,12 +170,12 @@ The terminal enforces this list client-side (S-17), and the card enforces the sa
 
 ### 4.1 The terminal stores no domain data (C3)
 
-- **No database file.**
+- **No database file for baby data.** The only database is the push-subscription SQLite file (`push.db`, rev 5): one row per subscribed device — endpoint, keys, the parent's username, the device id and language. No journal entry, child field or medical content is ever written to it; the notification text is derived from the live card state and forgotten.
 - **Browser storage:** UI preferences only, per device:
-  - `localStorage` keys `baby-terminal-theme` (`light|dark`), `baby-terminal-last-login-method`, `baby-terminal-child` and `baby-terminal-undo` (`on|off`, default `on`);
+  - `localStorage` keys `baby-terminal-theme` (`light|dark`), `baby-terminal-last-login-method`, `baby-terminal-child` and `baby-terminal-undo` (`on|off`, default `on`), plus (rev 5) `baby-terminal-push` (`on` when this device opted into notifications) and `baby-terminal-device` (a random per-install id sent as `X-Device-Id`, used only to skip the writing device when pushing);
   - the cookie `baby_terminal_lang` (`en|be|ru`), which the server reads to render the HTML shells in the right language.
 - **Service worker:** network-only, like Miranda's `sw.js`. It caches nothing, including the app shell. The static files are cached by HTTP cache headers, and `/api/*` responses are never cached.
-- **Backend memory:** only the introspection cache (≤60 s) and the MCP client session.
+- **Backend memory:** only the introspection cache (≤60 s), the MCP client session and (rev 5) a ≤15 s memory of which device just wrote which journal (push de-duplication).
 - **Browser memory:** a per-child, per-screen store (stale-while-revalidate) so tab switches don't show skeletons again. It is cleared on logout and on reload.
 
 ### 4.2 Medical-card change: `medical.finish_feeding` (prerequisite, in `miranda-medical-card`)
@@ -441,6 +444,18 @@ When `baby-terminal-undo` is on, every successful write shows a toast for 10 s, 
 - No `miranda-llm` or LLM SDK in the module graph.
 - Only the §3.4 tools are called (enforced in the terminal and in the card).
 
+### 5.11 Push notifications (rev 5)
+
+A Web Push notification tells the family when someone **starts or finishes a feeding or a sleep, or logs a diaper change**, whatever wrote the entry — the PWA, Miranda by voice, or the card itself. It rides the same card `journal_changed` signal as `/ws/state`, so no write path is special.
+
+- **Classification.** The signal says only `created`/`updated`/`deleted`. For `created`/`updated` the BFF reads the child's state as the signal's `loggedBy` user and decides: a feeding/sleep whose id is the open entry and was `created` → *started*; one that is no longer open → *finished* (a back-filled or instant entry counts as finished); an `updated` entry that is still open is an edit and is not announced; diaper `created` → *diaper changed*; diaper `updated` and every `deleted` are not announced.
+- **Who gets it.** Every registered device whose user can read that child (the §5.1 access probe, evaluated per signal and failing closed) **except the device that made the write**: write routes note `X-Device-Id` for ≤15 s per (child, journal, user), and the notifier skips that device. Another device of the same user is still notified. Writes with no device id (Miranda by voice) notify everyone.
+- **Text.** Localised on the server per subscription language (`push_*` keys, en/be/ru): title is the child's display name, body e.g. "Feeding started", "Woke up", "Diaper changed". The tag `<child>:<kind>` collapses a start and its finish into one tray entry.
+- **Enrolment.** Settings → Notifications toggle (per device). Turning it on asks the browser permission, subscribes with the VAPID public key from `GET /api/push/config` and registers via `PUT /api/push/subscription`; turning it off or logging out deletes the registration. The page re-registers an enabled device on every open and on a language change. iPhone needs the PWA installed to the Home Screen.
+- **Subscription hygiene.** An endpoint must be `https` on a DNS name (no IP literal, no localhost). A push service answering 404/410 deletes the row. A user can remove only their own rows.
+- **Failure.** A failed send is logged and dropped — no retry; a missed push is recovered by the app's normal refetch on open.
+- **Config.** `push.enabled` (default `false`), `push.db_path` (`data/push.db`), `push.vapid_public_key_env` / `push.vapid_private_key_env`, `push.subject` (required when enabled). `miranda-baby-terminal -gen-vapid` prints a key pair as `.env` lines.
+
 ## 6. Entry Points & User Flows
 
 - **Path A, first open or no session:** `/login`.
@@ -518,7 +533,7 @@ The offline banner and the 502 banner are never shown together. Offline wins.
   - `name` "Малыш", `short_name` "Малыш", with its own icons, distinct from Miranda's;
   - `start_url` "/", `scope` "/";
   - `orientation` `portrait-primary`.
-- **Service worker:** network-only. The push and notification handlers are not copied.
+- **Service worker:** network-only for fetches (it caches nothing). Rev 5 adds the `push` and `notificationclick` handlers (§5.11); they are the only non-fetch behaviour.
 
 ### 7.8 Settings screen
 
@@ -581,14 +596,19 @@ Route `#/settings`, opened by the gear icon in the header. It is not one of the 
 | `logging.dir` | `logs` |
 | `logging.max_size_mb` | none |
 | `logging.max_backups` | none |
+| `push.enabled` | `false` |
+| `push.db_path` | `data/push.db` |
+| `push.vapid_public_key_env` / `push.vapid_private_key_env` | `BABY_TERMINAL_VAPID_PUBLIC_KEY` / `BABY_TERMINAL_VAPID_PRIVATE_KEY` |
+| `push.subject` | required when `push.enabled` (`mailto:` or https) |
 
 `validate()` rejects:
 - an empty `children`;
 - an empty or duplicate child `id`;
 - an invalid `timezone` or `birth_date`;
-- a `public_origin` that is not https.
+- a `public_origin` that is not https;
+- with `push.enabled`: an empty `db_path` or VAPID env name, or a `subject` that is neither `mailto:` nor https.
 
-Startup is fatal if either token env var is empty.
+Startup is fatal if either token env var is empty, or if `push.enabled` and either VAPID env var is empty.
 
 ### 9.1 Build & deploy (same as the sibling services)
 
@@ -676,7 +696,7 @@ server {
 - **Editing:** editing finished entries (only delete and re-log); `edit_last_sleep` is not exposed.
 - **More journals:** logging vitals, symptoms or documents, and fetal movements.
 - **Offline:** offline queueing and an offline app shell.
-- **Notifications:** push notifications and reminders.
+- **Reminders:** scheduled or time-based reminders ("time to feed"). Event notifications are in scope (§5.11).
 - **Account management:** passkey or password management (stays in Miranda's Profile screen).
 - **Several children at once:** a combined multi-child view (one selected child at a time).
 - **Charts:** anything beyond the 24-hour strip and the weight/height growth charts.
@@ -702,7 +722,7 @@ server {
 - [ ] S-73 [API] Passkey login maps `INVALID_ASSERTION` and `INVALID_CEREMONY` → `401 PASSKEY_FAILED`, and `ORIGIN_NOT_ALLOWED`/`BAD_CREDENTIAL` → `400 PASSKEY_FAILED` (P1)
 
 ### Data
-- [ ] S-14 [DATA] The terminal persists no domain data; the browser stores only the §4.1 preference keys and the `baby_terminal_lang` cookie; the service worker is network-only (C3)
+- [ ] S-14 [DATA] The terminal persists no baby data: the only database is the push-subscription file (no journal content), the browser stores only the §4.1 preference keys and the `baby_terminal_lang` cookie, and the service worker caches nothing (C3, rev 5)
 - [ ] S-15 [DATA] (medical card) `medical.finish_feeding` sets `endedAt` and merged fields on a feeding with no `endedAt`, through `UPDATE … AND ended_at IS NULL`; a second concurrent finish gets `INVALID_FEEDING` (P2, C3)
 - [ ] S-16 [DATA] (medical card) `finish_feeding` without `feedingId` targets the most recent feeding with no end time that started within 4 h; with none → `INVALID_FEEDING` (P2)
 - [ ] S-17 [DATA] (medical card) `finish_feeding` validates the merged row with `log_feeding`'s rules (4 h, 1..120 min, fields per type, `eatenMl` ≤ `offeredMl`); it rejects `water` and `solids`; for a single breast side it defaults the minutes to the elapsed time; for `both` it requires minutes (P2, C2)
@@ -764,8 +784,18 @@ server {
 - [ ] S-69 [UI] With undo on, every successful log, start and finish shows a 10 s "Отменить" toast; tapping it reverts the action as in §5.9 and refreshes state; with undo off, a plain confirmation toast is shown
 - [ ] S-70 [LOGIC] Undo of a finish deletes the closed entry and re-creates it open with the same start fields; if the re-create fails, the UI shows an error and the closed entry is restored (P2)
 - [ ] S-60 [UI] UI actions (action taps, sheet confirm and cancel, tab and child switches, settings changes, undo, refresh) are sent to `/api/client-log` (C8)
-- [ ] S-61 [UI] The frontend is vanilla-JS ES modules with Tailwind v4 built by the standalone CLI, embedded in the Go binary; no Node toolchain; the manifest has its own name and icons, and there is no push code (C1)
+- [ ] S-61 [UI] The frontend is vanilla-JS ES modules with Tailwind v4 built by the standalone CLI, embedded in the Go binary; no Node toolchain; the manifest has its own name and icons, and push code is limited to the §5.11 service-worker handlers and `push.js` (C1, rev 5)
 - [ ] S-75 [LOGIC] A journal write by another client (e.g. Miranda by voice) updates the open terminal's home screen without pressing refresh: the card emits the signal, the BFF forwards it over `/ws/state`, the PWA refetches the affected screens (rev 4, card ADR 015) (P1)
 - [ ] S-76 [API] `/ws/state` requires a valid session cookie (401 otherwise) and delivers a `changed` signal only for children visible to that session; a card-stream disconnect broadcasts `resync` (rev 4) (P1)
 - [ ] S-77 [UI] With the live channel down (card or BFF unreachable), the app degrades to the manual §5.7 triggers: the upstream banner shows and the refresh button still works; the WS reconnects with capped backoff (rev 4) (P1)
 - [ ] S-78 [UI] The header shows the live-connection indicator (design-system StatusPill, like Miranda's nav dot): `color-success-dot` when the `/ws/state` socket is live, faint pulsing dot while (re)connecting; label in en/be/ru on wide screens, dot-only with localized `title`/`aria-label` on phones (rev 4) (P2)
+- [ ] S-79 [LOGIC] A started/finished feeding or sleep and a logged diaper produce one notification per eligible device, whether the write came from the PWA, Miranda by voice or the card; `updated` edits of an open entry, diaper updates and deletes produce none (rev 5, §5.11) (P1)
+- [ ] S-80 [LOGIC] The device that made the write (matched by `X-Device-Id` within 15 s) is not notified; the same user's other devices and other parents are; a write without a device id notifies everyone (rev 5)
+- [ ] S-81 [API] A device is notified only if its user can read the child at the card; a failed access probe sends nothing (fail closed) (rev 5)
+- [ ] S-82 [API] `/api/push/config` and the subscription routes require a session; the subscription's user is the introspected session user, never the body; a user cannot delete another user's registration; endpoints that are not https on a DNS name are rejected with 400 (rev 5)
+- [ ] S-83 [DATA] The push database holds only subscription rows (endpoint, keys, username, device id, language); a 404/410 from the push service deletes the row (rev 5)
+- [ ] S-84 [UI] Settings → Notifications offers a per-device toggle; it explains an unsupported browser (incl. iPhone outside the Home Screen), a denied permission and a server without push; turning it on prompts for permission only from the tap (rev 5)
+- [ ] S-85 [UI] Logging out removes the device's registration and clears `baby-terminal-push`; a different user logging in on the device is not subscribed until they opt in (rev 5)
+- [ ] S-86 [UI] The notification text is in the language the device used at registration (en/be/ru) and re-registers on a language change; tapping it focuses or opens the app (rev 5)
+- [ ] S-87 [API] With `push.enabled: false` no VAPID key or database is needed, `/api/push/config` answers `{enabled:false}` and the registration routes are not mounted; with it enabled, a missing VAPID env var fails startup (rev 5)
+- [ ] S-88 [LOGIC] `loggedBy` from the card signal is used server-side only and never appears in `/ws/state` messages (rev 5)

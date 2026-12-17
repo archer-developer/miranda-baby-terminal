@@ -47,6 +47,12 @@ type Message struct {
 	Action  string `json:"action,omitempty"`
 	Child   string `json:"child,omitempty"`
 	EntryID string `json:"entryId,omitempty"`
+
+	// LoggedBy is the card user that recorded the change (empty for
+	// deletes). It is server-side only — the push notifier needs it to read
+	// the child's state with that user's access — and never goes to the
+	// browser.
+	LoggedBy string `json:"-"`
 }
 
 // Config carries what New needs. URL is the card's MCP endpoint (the same
@@ -234,10 +240,11 @@ func (c *Client) dispatch(event, data string, id int64) {
 			c.lastID = id
 		}
 		var ev struct {
-			UserID  string `json:"user"`
-			Kind    string `json:"kind"`
-			Action  string `json:"action"`
-			EntryID string `json:"entryId"`
+			UserID   string `json:"user"`
+			Kind     string `json:"kind"`
+			Action   string `json:"action"`
+			EntryID  string `json:"entryId"`
+			LoggedBy string `json:"loggedBy"`
 		}
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {
 			c.logger.Warn("cardstream: malformed event frame", "error", err)
@@ -246,6 +253,6 @@ func (c *Client) dispatch(event, data string, id int64) {
 		if !c.children[ev.UserID] {
 			return
 		}
-		c.broadcast(Message{Type: "changed", Kind: ev.Kind, Action: ev.Action, Child: ev.UserID, EntryID: ev.EntryID})
+		c.broadcast(Message{Type: "changed", Kind: ev.Kind, Action: ev.Action, Child: ev.UserID, EntryID: ev.EntryID, LoggedBy: ev.LoggedBy})
 	}
 }

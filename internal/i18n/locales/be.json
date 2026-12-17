@@ -205,5 +205,17 @@
   "duration.hm": "%d г %d хв",
   "summary.breastBoth": "%d + %d хв",
   "entry.unfinished": "без заканчэння",
-  "entry.noWake": "без абуджэння"
+  "entry.noWake": "без абуджэння",
+  "push_feeding_started": "Пачалося кармленне",
+  "push_feeding_finished": "Кармленне скончана",
+  "push_sleep_started": "Заснуў",
+  "push_sleep_finished": "Прачнуўся",
+  "push_diaper_changed": "Памянялі падгузнік",
+  "settings_push": "Апавяшчэнні",
+  "settings_push_hint": "Апавяшчэнне, калі хтосьці пачынае ці заканчвае кармленне або сон, ці мяняе падгузнік — з любой прылады або галасам",
+  "settings_push_enable": "Апавяшчаць на гэтай прыладзе",
+  "settings_push_unsupported": "Гэты браўзер не паказвае апавяшчэнні. На iPhone спачатку дадайце праграму на пачатковы экран.",
+  "settings_push_denied": "Апавяшчэнні для гэтага сайта заблакаваны. Дазвольце іх у наладах браўзера.",
+  "settings_push_unavailable": "Апавяшчэнні на серверы не наладжаны",
+  "settings_push_error": "Не ўдалося змяніць налады апавяшчэнняў. Паспрабуйце яшчэ раз"
 }

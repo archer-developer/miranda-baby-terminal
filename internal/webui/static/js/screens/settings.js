@@ -10,6 +10,8 @@ import { t, setLanguage, fmtAge } from "../i18n.js";
 import { applyTheme, currentTheme } from "../theme.js";
 import { icon } from "../icons.js";
 import * as clientlog from "../clientlog.js";
+import * as push from "../push.js";
+import { showToast } from "../toast.js";
 
 let container = null;
 let unsubs = [];
@@ -82,6 +84,10 @@ function render() {
           <input type="checkbox" name="undo" ${store.undoEnabled() ? "checked" : ""} class="h-5 w-5 accent-(--color-accent)" />
         </label>`)}
 
+      ${row(t("settings_push"), `
+        <p class="mb-3 text-sm text-(--color-text-muted)">${t("settings_push_hint")}</p>
+        <div class="push-row" aria-live="polite"></div>`)}
+
       ${row(t("settings_theme"), `
         <div class="grid grid-cols-2 gap-2">
           ${[["light", t("theme_light")], ["dark", t("theme_dark")]].map(([v, label]) => `
@@ -128,6 +134,7 @@ function render() {
     radio.addEventListener("change", async () => {
       clientlog.log("language_change", { lang: radio.value });
       await setLanguage(radio.value);
+      push.sync(); // the notification text follows the UI language
     });
   }
 
@@ -143,6 +150,8 @@ function render() {
     });
   }
 
+  renderPushRow();
+
   container.querySelector(".logout-btn").addEventListener("click", () => {
     window.dispatchEvent(new CustomEvent("baby:logout"));
   });
@@ -153,5 +162,44 @@ function render() {
   container.querySelector(".refresh-app-btn").addEventListener("click", () => {
     clientlog.log("app_refresh", { version: window.BABY_VERSION || "" });
     location.reload();
+  });
+}
+
+// The notification row fills in asynchronously: whether push can work here
+// depends on the browser, the permission and the server, none of which the
+// synchronous render knows. A stale answer for a closed screen is dropped.
+async function renderPushRow() {
+  const el = container?.querySelector(".push-row");
+  if (!el) return;
+  const { state } = await push.status();
+  if (!container || container.querySelector(".push-row") !== el) return;
+
+  const blocked = {
+    unsupported: "settings_push_unsupported",
+    denied: "settings_push_denied",
+    unavailable: "settings_push_unavailable",
+  }[state];
+  if (blocked) {
+    el.innerHTML = `<p class="text-sm text-(--color-text-faint)">${t(blocked)}</p>`;
+    return;
+  }
+
+  el.innerHTML = `
+    <label class="flex cursor-pointer items-center justify-between gap-3">
+      <span class="text-sm font-medium text-(--color-text)">${t("settings_push_enable")}</span>
+      <input type="checkbox" name="push" ${state === "on" ? "checked" : ""} class="h-5 w-5 accent-(--color-accent)" />
+    </label>`;
+  const box = el.querySelector('[name="push"]');
+  box.addEventListener("change", async () => {
+    const want = box.checked;
+    box.disabled = true;
+    clientlog.log("push_toggle", { on: want });
+    try {
+      if (want) await push.enable();
+      else await push.disable();
+    } catch {
+      showToast(t("settings_push_error"), { type: "error" });
+    }
+    renderPushRow(); // reflect what actually happened (permission may be denied)
   });
 }
