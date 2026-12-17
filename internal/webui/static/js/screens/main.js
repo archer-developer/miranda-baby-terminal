@@ -209,8 +209,8 @@ function renderTypeDetail(detail, type, ctl) {
   if (type === "breast") {
     detail.innerHTML = `
       <p class="mb-2 text-sm font-medium text-(--color-text-muted)">${t("feeding_side_question")}</p>
-      <div class="grid grid-cols-3 gap-2">
-        ${["left", "right", "both"].map((s) => `
+      <div class="grid grid-cols-2 gap-2">
+        ${["left", "right"].map((s) => `
           <button type="button" data-side="${s}" class="min-h-14 rounded-xl border border-(--color-border) bg-(--color-surface-2)/50 px-3 py-3 text-sm font-medium text-(--color-text) transition-colors hover:bg-(--color-surface-2)">
             ${t("breast." + s)}
           </button>`).join("")}
@@ -485,7 +485,7 @@ function onDiaperTap() {
               ${t("diaper.type." + d)}
             </button>`).join("")}
         </div>
-        <div class="stool-detail mt-4 space-y-3" hidden>
+        <div class="stool-detail mt-4 space-y-3">
           <div>
             <p class="mb-1.5 text-sm font-medium text-(--color-text-muted)">${t("diaper_stool_color")}</p>
             <div class="flex flex-wrap gap-1.5">
@@ -502,7 +502,9 @@ function onDiaperTap() {
         </div>`;
 
       const detail = body.querySelector(".stool-detail");
-      let pendingType = null;
+      // "mixed" is preselected: the stool detail and Save are visible at once,
+      // while wet/dry still log in one tap.
+      let pendingType = "mixed";
       let color = "";
       let consistency = "";
 
@@ -514,6 +516,15 @@ function onDiaperTap() {
         }).catch(() => {});
       };
 
+      const syncType = () => {
+        for (const b of body.querySelectorAll("[data-diaper]")) {
+          const on = b.dataset.diaper === pendingType;
+          b.classList.toggle("border-(--color-diaper)", on);
+          b.classList.toggle("bg-(--color-diaper)/15", on);
+        }
+      };
+      syncType();
+
       for (const btn of body.querySelectorAll("[data-diaper]")) {
         btn.addEventListener("click", () => {
           const type = btn.dataset.diaper;
@@ -523,7 +534,7 @@ function onDiaperTap() {
             return;
           }
           pendingType = type;
-          detail.hidden = false;
+          syncType();
         });
       }
       for (const chip of body.querySelectorAll("[data-color]")) {
