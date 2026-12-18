@@ -1,5 +1,5 @@
 // SPA entrypoint: session bootstrap, header, banners, refresh triggers
-// (§5.7), the re-login overlay (S-56) and the hash router with the four
+// (§5.7), the re-login overlay (S-56) and the hash router with the
 // screens. Native ES modules, no bundler (S-61).
 import "./pwa.js";
 import * as api from "./api.js";
@@ -18,10 +18,11 @@ import { isSupported, loginWithPasskey, loginWithPassword } from "./webauthn.js"
 import * as main from "./screens/main.js";
 import * as day from "./screens/day.js";
 import * as card from "./screens/card.js";
+import * as album from "./screens/album.js";
 import * as settings from "./screens/settings.js";
 
-const SCREEN_OF_HASH = { "#/": "state", "#/day": "days", "#/card": "medcard" };
-const SCREEN_NAME = { "#/": "main", "#/day": "day", "#/card": "card", "#/settings": "settings" };
+const SCREEN_OF_HASH = { "#/": "state", "#/day": "days", "#/card": "medcard", "#/album": "album" };
+const SCREEN_NAME = { "#/": "main", "#/day": "day", "#/card": "card", "#/album": "album", "#/settings": "settings" };
 
 let offline = !navigator.onLine;
 let upstreamDown = false;
@@ -279,6 +280,7 @@ theme.init(document.getElementById("theme-toggle"));
 router.register("#/", main);
 router.register("#/day", day);
 router.register("#/card", card);
+router.register("#/album", album);
 router.register("#/settings", settings);
 router.setDefault("#/");
 router.onChange((hash) => {

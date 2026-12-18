@@ -35,10 +35,11 @@ plain net/http + ServeMux; manual wiring in main.go; testify only;
   `go list -deps` test pins this (S-23). Only the spec §3.4 medical-card
   tools are called, enforced client-side before any network call (S-22) and
   server-side by the card's per-token allowlist.
-- **No baby-data storage (C3).** Nothing about the child is ever persisted:
-  the card is the single source of truth. The one storage exception is the
+- **No baby-data storage (C3).** No journal/medical data is ever persisted:
+  the card is the single source of truth. Two storage exceptions: the
   push-subscription SQLite file (`data/push.db`, device endpoints/keys only —
-  spec rev 5, §5.11). Backend memory holds the introspection cache (≤60 s),
+  spec rev 5, §5.11) and the photo album (`data/photos/` + `data/album.db`,
+  spec rev 6, §5.12 — the card has no place for photos). Backend memory holds the introspection cache (≤60 s),
   the MCP session and a ≤15 s write-origin hint; the browser stores only the
   §4.1 preference keys. The service worker caches nothing.
 - **Identity is the backend's job (§5.1).** `userId` is always the
@@ -89,6 +90,11 @@ Browser PWA ──HTTPS, cookie──▶ this backend ──HTTPS, client token�
   device via Origins, localises per subscription, drops 404/410 endpoints),
   and the webpush-go sender. Wired in main.go only when `push.enabled`;
   `-gen-vapid` prints a key pair.
+- `internal/album` — the photo album (spec §5.12): SQLite index (`photos`
+  table), `Blobs` storage interface with the local `FSBlobs` (a NAS/Synology
+  implementation replaces it next), pure-Go JPEG/PNG processing (EXIF
+  orientation, 360 px centre-square thumbnail). Photos are readable only
+  through the `/api/photos` controller — never a direct file link.
 - `internal/authclient` — miranda-auth relay: password/passkey login,
   introspect with ≤60 s cache + generation-counter eviction, Info (60 s
   cache), pinned TLS.
@@ -140,7 +146,7 @@ equals the card's (§5.1). See README.md.
 
 - **An LLM** — the app is fully deterministic (C9); voice/chat stays in
   Miranda.
-- **A database** — the medical card is the single source of truth (C3).
+- **A journal database** — the medical card is the single source of truth (C3); only push subscriptions and the photo album are stored here.
 - **Offline queueing / offline app shell** — online-only; the offline banner
   disables writes (§7.5).
 - **Reminders** — no scheduled/time-based notifications. Event push

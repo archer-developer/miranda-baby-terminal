@@ -88,3 +88,17 @@ push:
   # Required when enabled: contact claim sent to push services,
   # "mailto:you@example.com" or an https URL.
   subject: ""
+
+# Photo album ("Альбом малыша"). Photos are served only through the
+# terminal's authenticated HTTPS routes, never by a direct file link; the
+# bytes sit behind a storage interface so a NAS can replace this directory.
+# The reverse proxy must allow request bodies of at least max_upload_mb
+# (nginx: client_max_body_size).
+album:
+  enabled: true
+  # Originals and thumbnails.
+  dir: "data/photos"
+  # SQLite index of the photos (type, size, dimensions, uploader, time).
+  db_path: "data/album.db"
+  # Largest accepted upload, in MB (1..100).
+  max_upload_mb: 25

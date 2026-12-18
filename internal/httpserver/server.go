@@ -90,8 +90,11 @@ type Server struct {
 	card     CardClient
 	push     PushSource
 	pusher   Pusher
+	album    Album
 	logger   *slog.Logger
 	handler  http.Handler
+
+	maxUpload int64 // album: largest accepted photo in bytes
 
 	probesMu sync.Mutex
 	probes   map[string]probeEntry // keyed by the session token's SHA-256
@@ -148,6 +151,7 @@ func NewServer(cfg config.Config, auth AuthClient, card CardClient, source PushS
 		mux.HandleFunc("GET /ws/state", s.requireSession(s.handleWSState))
 	}
 	s.registerPushRoutes(mux)
+	s.registerAlbumRoutes(mux)
 
 	// The PWA shells and static assets (internal/webui). Mounted at "GET /"
 	// so every more specific /api and /healthz pattern above wins; the

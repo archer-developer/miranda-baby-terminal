@@ -46,7 +46,9 @@ function withChild(path) {
 }
 
 /** request(method, path, {body, key, write}) — identical concurrent GETs
- *  coalesce; a new request with the same key aborts the superseded one. */
+ *  coalesce; a new request with the same key aborts the superseded one.
+ *  A FormData body (photo upload) is sent as multipart: the browser sets
+ *  the boundary header itself. Concurrent uploads need distinct keys. */
 export async function request(method, path, { body, key, write = false } = {}) {
   const url = method === "GET" || write ? withChild(path) : path;
   const coalesceKey = key || `${method} ${url}`;
@@ -59,6 +61,7 @@ export async function request(method, path, { body, key, write = false } = {}) {
   const prev = pending.get(coalesceKey);
   if (prev) prev.controller.abort(); // superseded (§5.7)
 
+  const isForm = body instanceof FormData;
   progressBar(1);
   const promise = (async () => {
     let res;
@@ -67,9 +70,9 @@ export async function request(method, path, { body, key, write = false } = {}) {
         method,
         headers: {
           "X-Device-Id": deviceId(),
-          ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+          ...(body !== undefined && !isForm ? { "Content-Type": "application/json" } : {}),
         },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        body: body === undefined || isForm ? body : JSON.stringify(body),
         signal: controller.signal,
       });
     } catch (err) {

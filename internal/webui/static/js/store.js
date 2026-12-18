@@ -91,9 +91,9 @@ export function markReadOnly(child) {
   emit("readonly", child);
 }
 
-// The three read screens and their endpoints (§3.2). Writes refresh state
+// The read screens and their endpoints (§3.2). Writes refresh state
 // plus days when it is already in the store (§5.7).
-const ENDPOINTS = { state: "/api/state", days: "/api/days", medcard: "/api/medcard" };
+const ENDPOINTS = { state: "/api/state", days: "/api/days", medcard: "/api/medcard", album: "/api/photos" };
 
 // The Day screen's selected newer date (?date=, §5.4); "" is the default
 // today/yesterday pair. Memory-only, like the rest of the store (C3).

@@ -338,7 +338,7 @@ func newTestEnvWithPusher(t *testing.T, children []config.ChildConfig, pusher Pu
 	return newTestEnvFull(t, children, nil, pusher)
 }
 
-func newTestEnvFull(t *testing.T, children []config.ChildConfig, push PushSource, pusher Pusher) *testEnv {
+func newTestEnvFull(t *testing.T, children []config.ChildConfig, push PushSource, pusher Pusher, extra ...Option) *testEnv {
 	t.Helper()
 	env := &testEnv{
 		auth:   &fakeAuth{loggedOut: make(map[string]bool)},
@@ -373,6 +373,7 @@ func newTestEnvFull(t *testing.T, children []config.ChildConfig, push PushSource
 	if env.pusher != nil {
 		opts = append(opts, WithPusher(env.pusher))
 	}
+	opts = append(opts, extra...)
 	env.handler = New(cfg, auth, card, env.push, logger, opts...)
 	return env
 }

@@ -7,7 +7,7 @@
 > - the medical-card changes in §4.2 — shipped; `miranda-medical-card/docs/adr/014-finish-feeding-and-per-token-allowlist.md` (sibling repo)
 >
 > **Tier:** Full
-> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place. Rev 4 (2026-12-13) adds live journal updates: `/ws/state` (§3.2), the push refresh trigger (§5.7) and S-75–S-77, fed by the card's SSE stream (card ADR 015). Rev 5 (2026-12-17) adds Web Push (§5.11, S-79–S-88): a notification when anyone starts/finishes a feeding or sleep or logs a diaper change, from the same card signal as `/ws/state`; this reverses the earlier "no push" decision (C1, §7.7, §11) and carves a storage exception out of C3 for push subscriptions (§4.1).
+> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place. Rev 4 (2026-12-13) adds live journal updates: `/ws/state` (§3.2), the push refresh trigger (§5.7) and S-75–S-77, fed by the card's SSE stream (card ADR 015). Rev 5 (2026-12-17) adds Web Push (§5.11, S-79–S-88): a notification when anyone starts/finishes a feeding or sleep or logs a diaper change, from the same card signal as `/ws/state`; this reverses the earlier "no push" decision (C1, §7.7, §11) and carves a storage exception out of C3 for push subscriptions (§4.1). Rev 6 (2026-12-19) adds the baby photo album (§5.12, S-89–S-96; PRD `../prd/2026-12-19-photo-album.md`): a fourth tab, `/api/photos` routes, a second storage exception to C3 (photos have no home in the card).
 
 The PRD has no outcome IDs. This spec labels the PRD's items as follows and traces acceptance items to these labels:
 
@@ -170,7 +170,8 @@ The terminal enforces this list client-side (S-17), and the card enforces the sa
 
 ### 4.1 The terminal stores no domain data (C3)
 
-- **No database file for baby data.** The only database is the push-subscription SQLite file (`push.db`, rev 5): one row per subscribed device — endpoint, keys, the parent's username, the device id and language. No journal entry, child field or medical content is ever written to it; the notification text is derived from the live card state and forgotten.
+- **Photos (rev 6, §5.12).** The album is the second storage exception: photo files under `data/photos/` and their index in `data/album.db`. The card has no place for photos; no journal data is involved.
+- **No database file for baby data.** Besides the album index, the only database is the push-subscription SQLite file (`push.db`, rev 5): one row per subscribed device — endpoint, keys, the parent's username, the device id and language. No journal entry, child field or medical content is ever written to it; the notification text is derived from the live card state and forgotten.
 - **Browser storage:** UI preferences only, per device:
   - `localStorage` keys `baby-terminal-theme` (`light|dark`), `baby-terminal-last-login-method`, `baby-terminal-child` and `baby-terminal-undo` (`on|off`, default `on`), plus (rev 5) `baby-terminal-push` (`on` when this device opted into notifications) and `baby-terminal-device` (a random per-install id sent as `X-Device-Id`, used only to skip the writing device when pushing);
   - the cookie `baby_terminal_lang` (`en|be|ru`), which the server reads to render the HTML shells in the right language.
@@ -455,6 +456,18 @@ A Web Push notification tells the family when someone **starts or finishes a fee
 - **Subscription hygiene.** An endpoint must be `https` on a DNS name (no IP literal, no localhost). A push service answering 404/410 deletes the row. A user can remove only their own rows.
 - **Failure.** A failed send is logged and dropped — no retry; a missed push is recovered by the app's normal refetch on open.
 - **Config.** `push.enabled` (default `false`), `push.db_path` (`data/push.db`), `push.vapid_public_key_env` / `push.vapid_private_key_env`, `push.subject` (required when enabled). `miranda-baby-terminal -gen-vapid` prints a key pair as `.env` lines.
+
+### 5.12 Photo album (rev 6)
+
+A fourth tab, "Baby album" (`#/album`), shows the child's photos as square thumbnails, 4 per row, newest first, with an "Add photo" button that uploads from the phone gallery. Tapping a thumbnail opens the photo full screen with a close (✕) button.
+
+- **API.** `GET /api/photos` → `{photos:[{id,contentType,size,thumbSize,width,height,createdAt}]}`; `POST /api/photos` (multipart, field `photo`) → `201` with the record, `413 TOO_LARGE`, `415 UNSUPPORTED_TYPE`, `422 BAD_IMAGE`; `GET /api/photos/{id}/thumb` and `/image` → the bytes. All take `?child=` and need a session.
+- **No direct file access.** Bytes are readable only through these routes (session cookie + the §5.1 access probe); a child the user cannot read, another child's photo and a malformed id are all `404`. Responses carry `Cache-Control: private, max-age=31536000, immutable` and `nosniff`.
+- **Processing.** JPEG and PNG only (type sniffed from the bytes), ≤ `album.max_upload_mb` (25), ≤ 40 MP. The backend applies the EXIF orientation, crops the centre square, scales to 360 px and encodes a JPEG thumbnail (PNG alpha flattened on white). The original is stored untouched.
+- **Storage.** Bytes sit behind the `album.Blobs` interface (local directory `data/photos/` today; the next iteration swaps in a NAS/Synology implementation without an API change). The `photos` table (`data/album.db`) holds id, child, uploader, content type, original and thumbnail sizes, width/height, created-at; a listed photo always has both files (files first, row last, rollback on failure).
+- **Access.** Upload needs read access to the child (the card has no photo permission); the uploader is recorded but not shown.
+- **Config.** `album.enabled` (default `true`), `album.dir`, `album.db_path`, `album.max_upload_mb`. The reverse proxy must allow bodies of that size (`client_max_body_size`).
+- **Not in rev 6:** delete/edit, captions, albums, video, HEIC/WebP.
 
 ## 6. Entry Points & User Flows
 
@@ -799,3 +812,13 @@ server {
 - [ ] S-86 [UI] The notification text is in the language the device used at registration (en/be/ru) and re-registers on a language change; tapping it focuses or opens the app (rev 5)
 - [ ] S-87 [API] With `push.enabled: false` no VAPID key or database is needed, `/api/push/config` answers `{enabled:false}` and the registration routes are not mounted; with it enabled, a missing VAPID env var fails startup (rev 5)
 - [ ] S-88 [LOGIC] `loggedBy` from the card signal is used server-side only and never appears in `/ws/state` messages (rev 5)
+
+### Album (rev 6)
+- [ ] S-89 [API] `/api/photos` routes require a session and are mounted only when the album is enabled; an unreadable child, another child's photo and a malformed id are `404` (rev 6, §5.12)
+- [ ] S-90 [API] `POST /api/photos` accepts JPEG/PNG sniffed from the bytes and rejects other content (`415`), oversize bodies (`413`) and undecodable images (`422`) without storing anything (rev 6)
+- [ ] S-91 [LOGIC] The thumbnail is a 360 px centre-cropped square JPEG with the EXIF orientation applied; width/height in the record are the displayed ones (rev 6)
+- [ ] S-92 [DATA] Each photo has a `photos` row and both files; originals are stored byte for byte; a failed upload leaves neither (rev 6)
+- [ ] S-93 [API] Photo bytes are served only by the controller with private immutable caching and `nosniff`; no static route exposes `data/photos` (rev 6)
+- [ ] S-94 [UI] The bottom bar has a fourth tab "Baby album" (en/be/ru); the grid is 4 square tiles per row, newest first, with an empty state (rev 6)
+- [ ] S-95 [UI] "Add photo" opens the gallery, shows progress per file, refreshes the grid and toasts failures by cause (too large, unsupported) (rev 6)
+- [ ] S-96 [UI] Tapping a thumbnail opens the photo full screen with a ✕ close button (also Esc); leaving the tab or switching child closes it (rev 6)

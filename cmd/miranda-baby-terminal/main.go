@@ -27,6 +27,7 @@ import (
 
 	"gopkg.in/natefinch/lumberjack.v2"
 
+	"github.com/archer-developer/miranda-baby-terminal/internal/album"
 	"github.com/archer-developer/miranda-baby-terminal/internal/authclient"
 	"github.com/archer-developer/miranda-baby-terminal/internal/cardstream"
 	"github.com/archer-developer/miranda-baby-terminal/internal/config"
@@ -192,6 +193,17 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		opts = append(opts, httpserver.WithPusher(pusher))
 	}
 
+	if cfg.Album.Enabled {
+		var closeAlbum func()
+		var albumOpt httpserver.Option
+		albumOpt, closeAlbum, err = buildAlbum(cfg.Album, logger)
+		if err != nil {
+			return err
+		}
+		defer closeAlbum()
+		opts = append(opts, albumOpt)
+	}
+
 	server := httpserver.NewServer(cfg, auth, card, stream, logger, opts...)
 	if notifier != nil {
 		notifier.Visible = server.VisibleChildrenFor
@@ -231,6 +243,23 @@ func buildPush(cfg config.Config, card *mcpclient.Client, logger *slog.Logger) (
 		Logger: logger,
 	})
 	return push.NewService(store, origins, pub), notifier, func() { _ = store.Close() }, nil
+}
+
+// buildAlbum opens the photo index and the blob directory. The blobs sit
+// behind album.Blobs so a NAS implementation can replace the local one here
+// without touching anything else.
+func buildAlbum(cfg config.AlbumConfig, logger *slog.Logger) (httpserver.Option, func(), error) {
+	store, err := album.OpenStore(cfg.DBPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	blobs, err := album.NewFSBlobs(cfg.Dir)
+	if err != nil {
+		_ = store.Close()
+		return nil, nil, err
+	}
+	svc := album.NewService(store, blobs, logger)
+	return httpserver.WithAlbum(svc, int64(cfg.MaxUploadMB)<<20), func() { _ = store.Close() }, nil
 }
 
 // printVAPID writes a fresh key pair as ready-to-paste .env lines.

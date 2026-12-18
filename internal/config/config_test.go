@@ -234,3 +234,22 @@ func TestLoad_PushEnabledNeedsSubject(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.Push.Enabled)
 }
+
+func TestLoad_AlbumDefaultsAndValidation(t *testing.T) {
+	cfg, err := Load(writeConfig(t, validYAML))
+	require.NoError(t, err)
+	assert.True(t, cfg.Album.Enabled)
+	assert.Equal(t, "data/photos", cfg.Album.Dir)
+	assert.Equal(t, "data/album.db", cfg.Album.DBPath)
+	assert.Equal(t, 25, cfg.Album.MaxUploadMB)
+
+	for _, bad := range []string{"album:\n  max_upload_mb: 0\n", "album:\n  max_upload_mb: 500\n", "album:\n  dir: \"\"\n"} {
+		_, err := Load(writeConfig(t, validYAML+bad))
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), "album.")
+	}
+
+	cfg, err = Load(writeConfig(t, validYAML+"album:\n  enabled: false\n  max_upload_mb: 0\n"))
+	require.NoError(t, err, "a disabled album is not validated")
+	assert.False(t, cfg.Album.Enabled)
+}

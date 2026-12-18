@@ -120,6 +120,12 @@ family's private modules; local multi-repo dev uses the workspace `go.work`.
    invalidates every device's subscription. Each parent then turns the
    toggle on in Settings → Notifications on each device.
 
+8. Photo album (spec §5.12, on by default): photos go to `data/photos/`
+   and the index to `data/album.db` (both created on start, never touched by
+   `deploy.sh`). The proxy must accept upload bodies up to
+   `album.max_upload_mb` (25): add `client_max_body_size 30m;` for
+   `/api/photos` (see `deploy/nginx/baby.conf.example`) and reload.
+
 Host details are deliberately kept out of this repository.
 
 ## License

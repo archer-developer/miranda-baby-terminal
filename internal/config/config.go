@@ -37,6 +37,7 @@ type Config struct {
 	Children     []ChildConfig     `yaml:"children"`
 	Logging      LoggingConfig     `yaml:"logging"`
 	Push         PushConfig        `yaml:"push"`
+	Album        AlbumConfig       `yaml:"album"`
 }
 
 // TLSConfig controls the terminal's own HTTPS listener. In production the
@@ -97,6 +98,16 @@ type PushConfig struct {
 	Subject            string `yaml:"subject"`
 }
 
+// AlbumConfig is the photo album (docs/prd/2026-12-19-photo-album.md): the
+// index lives in its own SQLite file, the photo bytes in a local directory
+// until the NAS backend replaces it. MaxUploadMB bounds one photo.
+type AlbumConfig struct {
+	Enabled     bool   `yaml:"enabled"`
+	Dir         string `yaml:"dir"`
+	DBPath      string `yaml:"db_path"`
+	MaxUploadMB int    `yaml:"max_upload_mb"`
+}
+
 // Default returns the built-in configuration. public_origin and children
 // have no safe default and must come from a real config file.
 func Default() Config {
@@ -124,6 +135,12 @@ func Default() Config {
 			DBPath:             "data/push.db",
 			VAPIDPublicKeyEnv:  "BABY_TERMINAL_VAPID_PUBLIC_KEY",
 			VAPIDPrivateKeyEnv: "BABY_TERMINAL_VAPID_PRIVATE_KEY",
+		},
+		Album: AlbumConfig{
+			Enabled:     true,
+			Dir:         "data/photos",
+			DBPath:      "data/album.db",
+			MaxUploadMB: 25,
 		},
 	}
 }
@@ -224,6 +241,14 @@ func (c Config) validate() error {
 		}
 		if !strings.HasPrefix(c.Push.Subject, "mailto:") && !strings.HasPrefix(c.Push.Subject, "https://") {
 			return fmt.Errorf("config: push.subject must be a mailto: or https:// contact when push is enabled, got %q", c.Push.Subject)
+		}
+	}
+	if c.Album.Enabled {
+		if c.Album.Dir == "" || c.Album.DBPath == "" {
+			return fmt.Errorf("config: album.dir and album.db_path must not be empty when the album is enabled")
+		}
+		if c.Album.MaxUploadMB <= 0 || c.Album.MaxUploadMB > 100 {
+			return fmt.Errorf("config: album.max_upload_mb must be between 1 and 100, got %d", c.Album.MaxUploadMB)
 		}
 	}
 	return nil

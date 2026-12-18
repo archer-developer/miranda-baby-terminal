@@ -26,6 +26,17 @@ server {
         proxy_read_timeout 120s;
     }
 
+    # Photo uploads (album, spec §5.12): nginx's 1 MB default body limit
+    # would answer 413. Keep this >= album.max_upload_mb (25) plus overhead.
+    location /api/photos {
+        client_max_body_size 30m;
+        proxy_pass http://127.0.0.1:8796;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8796;
         proxy_set_header Host $host;
