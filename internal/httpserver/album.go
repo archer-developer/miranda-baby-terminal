@@ -94,8 +94,10 @@ func (s *Server) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
 	// Streamed multipart: the photo is read straight into memory up to the
 	// limit instead of letting ParseMultipartForm spool big files to /tmp.
 	r.Body = http.MaxBytesReader(w, r.Body, s.maxUpload+multipartOverhead)
-	data, status, code := readPhotoPart(r, s.maxUpload)
+	data, status, code, cause := readPhotoPart(r, s.maxUpload)
 	if code != "" {
+		s.logger.Warn("album: upload rejected", "code", code, "cause", cause,
+			"content_type", r.Header.Get("Content-Type"), "content_length", r.ContentLength)
 		writeError(w, status, code, "photo upload rejected")
 		return
 	}
@@ -116,16 +118,16 @@ func (s *Server) handlePhotoUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 // readPhotoPart returns the bytes of the multipart field "photo", or the
-// HTTP status and error code to answer with.
-func readPhotoPart(r *http.Request, limit int64) ([]byte, int, string) {
+// HTTP status and error code to answer with plus a cause for the log.
+func readPhotoPart(r *http.Request, limit int64) ([]byte, int, string, string) {
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return nil, http.StatusBadRequest, "BAD_REQUEST"
+		return nil, http.StatusBadRequest, "BAD_REQUEST", "not multipart: " + err.Error()
 	}
 	for {
 		part, err := mr.NextPart()
 		if err != nil {
-			return nil, tooLargeOr(err, http.StatusBadRequest), bodyErrCode(err)
+			return nil, tooLargeOr(err, http.StatusBadRequest), bodyErrCode(err), "no photo part: " + err.Error()
 		}
 		if part.FormName() != "photo" {
 			_ = part.Close()
@@ -135,18 +137,18 @@ func readPhotoPart(r *http.Request, limit int64) ([]byte, int, string) {
 	}
 }
 
-func readLimited(part *multipart.Part, limit int64) ([]byte, int, string) {
+func readLimited(part *multipart.Part, limit int64) ([]byte, int, string, string) {
 	data, err := io.ReadAll(io.LimitReader(part, limit+1))
 	if err != nil {
-		return nil, tooLargeOr(err, http.StatusBadRequest), bodyErrCode(err)
+		return nil, tooLargeOr(err, http.StatusBadRequest), bodyErrCode(err), "read part: " + err.Error()
 	}
 	if int64(len(data)) > limit {
-		return nil, http.StatusRequestEntityTooLarge, "TOO_LARGE"
+		return nil, http.StatusRequestEntityTooLarge, "TOO_LARGE", "over the limit"
 	}
 	if len(data) == 0 {
-		return nil, http.StatusBadRequest, "BAD_REQUEST"
+		return nil, http.StatusBadRequest, "BAD_REQUEST", "empty photo part"
 	}
-	return data, 0, ""
+	return data, 0, "", ""
 }
 
 func tooLargeOr(err error, fallback int) int {

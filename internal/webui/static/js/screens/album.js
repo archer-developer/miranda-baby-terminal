@@ -92,7 +92,6 @@ function render() {
   container.querySelector("#album-add").addEventListener("click", () => input.click());
   input.addEventListener("change", () => {
     const files = [...input.files];
-    input.value = ""; // the same photo can be picked again
     if (files.length) upload(files);
   });
   for (const tile of container.querySelectorAll("[data-photo]")) {
