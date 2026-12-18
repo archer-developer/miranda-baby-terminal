@@ -150,3 +150,16 @@ func (s *Store) Get(ctx context.Context, child, id string) (Photo, error) {
 	}
 	return p, nil
 }
+
+// Delete removes one photo's row; another child's id deletes nothing and
+// reports ErrNotFound.
+func (s *Store) Delete(ctx context.Context, child, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM photos WHERE id = ? AND child_id = ?`, id, child)
+	if err != nil {
+		return fmt.Errorf("album/Delete: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

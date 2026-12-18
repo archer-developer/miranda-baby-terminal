@@ -7,6 +7,7 @@ import * as api from "../api.js";
 import * as store from "../store.js";
 import { icon } from "../icons.js";
 import { showToast } from "../toast.js";
+import { confirmDialog } from "../dialog.js";
 import { t } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
 
@@ -99,6 +100,25 @@ function render() {
   }
 }
 
+// iPhone Live Photos and "high efficiency" shots arrive as the still frame —
+// normally already a JPEG (Safari converts HEIC for image/* inputs). If a
+// browser still hands over raw HEIC, let it decode and re-encode to JPEG
+// here, since the backend reads only JPEG and PNG. The Live Photo's motion
+// part is not available to a web form and is not stored.
+async function normalize(file) {
+  const heic = /^image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+  if (!heic) return file;
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d").drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+  if (!blob) throw new Error("heic conversion failed");
+  return new File([blob], file.name.replace(/\.hei[cf]$/i, "") + ".jpg", { type: "image/jpeg" });
+}
+
 const UPLOAD_ERRORS = {
   TOO_LARGE: "album_too_large",
   UNSUPPORTED_TYPE: "album_unsupported",
@@ -118,9 +138,15 @@ async function upload(files) {
       failed++;
       break;
     }
-    const form = new FormData();
-    form.append("photo", file, file.name);
     try {
+      let ready = file;
+      try {
+        ready = await normalize(file);
+      } catch {
+        throw Object.assign(new Error("unsupported"), { code: "UNSUPPORTED_TYPE" });
+      }
+      const form = new FormData();
+      form.append("photo", ready, ready.name);
       await api.post("/api/photos", form, { key: `photo-upload-${++uploadSeq}` });
       clientlog.log("album_upload", { bytes: file.size });
     } catch (err) {
@@ -142,7 +168,7 @@ function openViewer(id, opener) {
   closeViewer();
   clientlog.log("album_open", { id });
   const root = document.createElement("div");
-  root.className = "fixed inset-0 z-[60] flex items-center justify-center bg-black";
+  root.className = "fixed inset-0 z-[55] flex items-center justify-center bg-black";
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-label", t("album_photo_alt"));
@@ -154,18 +180,48 @@ function openViewer(id, opener) {
     <button type="button" id="viewer-close" aria-label="${t("close_button")}"
             class="absolute right-3 top-[calc(12px+env(safe-area-inset-top))] inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white">
       ${icon("close", "h-6 w-6")}
+    </button>
+    <button type="button" id="viewer-delete" aria-label="${t("album_delete")}"
+            class="absolute bottom-[calc(16px+env(safe-area-inset-bottom))] right-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white">
+      ${icon("trash", "h-5 w-5")}
     </button>`;
   document.body.appendChild(root);
 
   const full = root.querySelector("#viewer-full");
   full.addEventListener("load", () => full.classList.replace("opacity-0", "opacity-100"));
   const onKey = (e) => {
-    if (e.key === "Escape") closeViewer();
+    // A confirm dialog open on top owns Escape.
+    if (e.key === "Escape" && !document.getElementById("dialog-root").childElementCount) closeViewer();
   };
   document.addEventListener("keydown", onKey);
   root.querySelector("#viewer-close").addEventListener("click", closeViewer);
+  root.querySelector("#viewer-delete").addEventListener("click", () => deletePhoto(id));
   root.querySelector("#viewer-close").focus();
   viewer = { root, onKey, opener };
+}
+
+async function deletePhoto(id) {
+  const ok = await confirmDialog({
+    title: t("album_delete"),
+    message: t("album_delete_confirm"),
+    confirmLabel: t("album_delete"),
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.del(`/api/photos/${encodeURIComponent(id)}`);
+    clientlog.log("album_delete", { id });
+  } catch (err) {
+    // Already gone (deleted on the other phone): just refresh below.
+    if (err.status !== 404) {
+      clientlog.log("album_delete_failed", { id, code: err.code });
+      showToast(t("album_delete_failed"), { type: "error" });
+      return;
+    }
+  }
+  closeViewer();
+  showToast(t("album_deleted"), { type: "success" });
+  await store.refresh("album").catch(() => {});
 }
 
 function closeViewer() {

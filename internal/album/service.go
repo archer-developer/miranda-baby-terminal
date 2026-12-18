@@ -118,3 +118,18 @@ func (s *Service) Open(ctx context.Context, child, id string, thumb bool) (Photo
 	}
 	return p, rc, nil
 }
+
+// Delete removes a photo. The row goes first: a failed file removal then
+// leaves an unlisted orphan (harmless, logged) instead of a listed photo
+// whose bytes are gone.
+func (s *Service) Delete(ctx context.Context, child, id string) error {
+	p, err := s.store.Get(ctx, child, id)
+	if err != nil {
+		return err
+	}
+	if err := s.store.Delete(ctx, child, id); err != nil {
+		return err
+	}
+	s.cleanup(ctx, originalKey(p), thumbKey(p))
+	return nil
+}

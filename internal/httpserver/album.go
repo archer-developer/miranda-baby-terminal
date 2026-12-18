@@ -20,6 +20,7 @@ type Album interface {
 	Add(ctx context.Context, child, user string, data []byte) (album.Photo, error)
 	List(ctx context.Context, child string) ([]album.Photo, error)
 	Open(ctx context.Context, child, id string, thumb bool) (album.Photo, io.ReadCloser, error)
+	Delete(ctx context.Context, child, id string) error
 }
 
 // WithAlbum mounts the /api/photos routes. maxUploadBytes bounds one photo.
@@ -41,6 +42,7 @@ func (s *Server) registerAlbumRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/photos", s.requireSession(s.handlePhotoUpload))
 	// The only way to read a photo's bytes: no direct file links, so access
 	// is always decided here (and the storage can move to a NAS unseen).
+	mux.HandleFunc("DELETE /api/photos/{id}", s.requireSession(s.handlePhotoDelete))
 	mux.HandleFunc("GET /api/photos/{id}/thumb", s.requireSession(s.handlePhotoGet(true)))
 	mux.HandleFunc("GET /api/photos/{id}/image", s.requireSession(s.handlePhotoGet(false)))
 }
@@ -194,5 +196,30 @@ func (s *Server) handlePhotoGet(thumb bool) http.HandlerFunc {
 		h.Set("Cache-Control", "private, max-age=31536000, immutable")
 		h.Set("X-Content-Type-Options", "nosniff")
 		_, _ = io.Copy(w, rc)
+	}
+}
+
+// handlePhotoDelete removes a photo of a child the user can see — the same
+// rule as upload (the card has no photo permission to consult).
+func (s *Server) handlePhotoDelete(w http.ResponseWriter, r *http.Request) {
+	child, user, ok := s.albumChild(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if !photoIDPattern.MatchString(id) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "not found")
+		return
+	}
+	err := s.album.Delete(r.Context(), child.ID, id)
+	switch {
+	case errors.Is(err, album.ErrNotFound):
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "not found")
+	case err != nil:
+		s.logger.Error("httpserver: delete photo", "id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "could not delete the photo")
+	default:
+		s.logger.Info("album: photo deleted", "child", child.ID, "user", user, "id", id)
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

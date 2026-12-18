@@ -178,3 +178,25 @@ func TestAlbum_UploadRequiresMultipart(t *testing.T) {
 	rec := doJSON(t, env.handler, http.MethodPost, "/api/photos?child=kid", `{}`, authCookie())
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+func TestAlbum_Delete(t *testing.T) {
+	env := newAlbumEnv(t)
+	rec := upload(t, env.handler, "?child=kid", "photo", photoJPEG(t), true)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var p struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+
+	assert.Equal(t, http.StatusUnauthorized, doJSON(t, env.handler, http.MethodDelete, "/api/photos/"+p.ID+"?child=kid", "").Code)
+	assert.Equal(t, http.StatusNotFound, doJSON(t, env.handler, http.MethodDelete, "/api/photos/"+p.ID+"?child=sibling", "", authCookie()).Code, "another child's album")
+	assert.Equal(t, http.StatusNotFound, doJSON(t, env.handler, http.MethodDelete, "/api/photos/bad?child=kid", "", authCookie()).Code)
+
+	rec = doJSON(t, env.handler, http.MethodDelete, "/api/photos/"+p.ID+"?child=kid", "", authCookie())
+	require.Equal(t, http.StatusNoContent, rec.Code)
+
+	assert.Equal(t, http.StatusNotFound, doJSON(t, env.handler, http.MethodGet, "/api/photos/"+p.ID+"/image?child=kid", "", authCookie()).Code)
+	assert.Equal(t, http.StatusNotFound, doJSON(t, env.handler, http.MethodDelete, "/api/photos/"+p.ID+"?child=kid", "", authCookie()).Code, "second delete")
+	rec = doJSON(t, env.handler, http.MethodGet, "/api/photos?child=kid", "", authCookie())
+	assert.JSONEq(t, `{"photos":[]}`, rec.Body.String())
+}

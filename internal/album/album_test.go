@@ -229,3 +229,32 @@ func TestService_ListNewestFirst(t *testing.T) {
 	require.Len(t, list, 2)
 	assert.Equal(t, second.ID, list[0].ID)
 }
+
+func TestService_DeleteRemovesRowAndFiles(t *testing.T) {
+	svc, blobs := newTestService(t)
+	ctx := context.Background()
+	p, err := svc.Add(ctx, "kid", "alice", jpegBytes(t, testImage(30, 30)))
+	require.NoError(t, err)
+
+	assert.ErrorIs(t, svc.Delete(ctx, "other", p.ID), ErrNotFound, "another child's photo stays")
+	require.NoError(t, svc.Delete(ctx, "kid", p.ID))
+
+	list, _ := svc.List(ctx, "kid")
+	assert.Empty(t, list)
+	_, err = blobs.Open(ctx, originalKey(p))
+	assert.ErrorIs(t, err, ErrBlobNotFound)
+	_, err = blobs.Open(ctx, thumbKey(p))
+	assert.ErrorIs(t, err, ErrBlobNotFound)
+}
+
+func TestProcess_ExifAfterOtherSegments(t *testing.T) {
+	// Phone JPEGs put JFIF/MPF/ICC segments around the Exif one: the
+	// orientation must still be found after an unrelated APP0 segment.
+	base := jpegBytes(t, testImage(80, 40))
+	app0 := []byte{0xFF, 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0}
+	data := append(append(append([]byte{}, base[:2]...), app0...), withOrientation(base, 6)[2:]...)
+
+	p, err := Process(data)
+	require.NoError(t, err)
+	assert.Equal(t, 40, p.Width, "rotated: width and height swap")
+}
