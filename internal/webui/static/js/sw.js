@@ -9,7 +9,12 @@
 // start/finish of one journal into a single tray entry.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(clients.claim()));
-self.addEventListener('fetch', e => e.respondWith(fetch(e.request)));
+// GET only: re-issuing a POST through fetch(e.request) makes WebKit drop a
+// FormData body (photo uploads arrived empty). Not calling respondWith lets
+// the browser send writes itself.
+self.addEventListener('fetch', e => {
+  if (e.request.method === 'GET') e.respondWith(fetch(e.request));
+});
 
 self.addEventListener('push', e => {
   let p = {};
