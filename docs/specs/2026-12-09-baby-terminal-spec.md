@@ -459,7 +459,7 @@ A Web Push notification tells the family when someone **starts or finishes a fee
 
 ### 5.12 Photo album (rev 6)
 
-A fourth tab, "Baby album" (`#/album`), shows the child's photos as square thumbnails, 4 per row, newest first, with an "Add photo" button that uploads from the phone gallery. Tapping a thumbnail opens the photo full screen with a close (✕) button.
+A fourth tab, "Baby album" (`#/album`), shows the child's photos as square thumbnails, 4 per row, newest first, where the first tile is the "Add photo" button (dashed square, plus sign, label) that uploads from the phone gallery; photos on their way show as preview tiles with a spinner. Tapping a thumbnail opens the photo full screen with a close (✕) button.
 
 - **API.** `GET /api/photos` → `{photos:[{id,contentType,size,thumbSize,width,height,createdAt}]}`; `POST /api/photos` (multipart, field `photo`) → `201` with the record, `413 TOO_LARGE`, `415 UNSUPPORTED_TYPE`, `422 BAD_IMAGE`; `GET /api/photos/{id}/thumb` and `/image` → the bytes. All take `?child=` and need a session.
 - **No direct file access.** Bytes are readable only through these routes (session cookie + the §5.1 access probe); a child the user cannot read, another child's photo and a malformed id are all `404`. Responses carry `Cache-Control: private, max-age=31536000, immutable` and `nosniff`.
