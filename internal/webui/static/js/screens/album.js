@@ -14,7 +14,7 @@ import * as clientlog from "../clientlog.js";
 let container = null;
 let data = null;
 let unsubs = [];
-let uploading = null; // {done, total} while a batch is in flight
+let uploading = null; // {done, total, previews} while a batch is in flight
 let viewer = null; // {root, onKey, opener}
 let uploadSeq = 0;
 
@@ -65,7 +65,7 @@ function render() {
   let body;
   if (!data) {
     body = `<div class="grid grid-cols-4 gap-0.5 p-4">${'<div class="skeleton aspect-square animate-shimmer"></div>'.repeat(8)}</div>`;
-  } else if (data.photos.length === 0) {
+  } else if (data.photos.length === 0 && !busy) {
     body = `
       <div class="flex flex-col items-center gap-3 px-8 py-16 text-center">
         <span class="text-5xl" aria-hidden="true">📸</span>
@@ -73,7 +73,23 @@ function render() {
         <p class="text-sm text-(--color-text-muted)">${t("album_empty_hint")}</p>
       </div>`;
   } else {
-    const tiles = data.photos
+    // Preloader: a tile per photo still on its way (the one in flight
+    // spins), showing the local preview straight away.
+    const pending = busy
+      ? uploading.previews
+          .slice(uploading.done)
+          .map(
+            (src, i) => `
+        <div class="relative block aspect-square overflow-hidden bg-(--color-surface-2)" role="status" aria-label="${t("album_uploading", uploading.done + i + 1, uploading.total)}">
+          <img data-preview src="${src}" alt="" class="h-full w-full object-cover opacity-50" />
+          <span class="absolute inset-0 flex items-center justify-center text-(--color-text)">
+            ${i === 0 ? icon("refresh", "h-6 w-6 animate-spin-slow") : ""}
+          </span>
+        </div>`,
+          )
+          .join("")
+      : "";
+    const tiles = pending + data.photos
       .map(
         (p) => `
         <button type="button" data-photo="${p.id}" aria-label="${t("album_open_photo")}"
@@ -87,6 +103,11 @@ function render() {
   }
 
   container.innerHTML = `<div class="mx-auto max-w-2xl">${header}${body}</div>`;
+
+  // A format the browser cannot preview (HEIC outside Safari): leave the grey tile.
+  for (const img of container.querySelectorAll("img[data-preview]")) {
+    img.addEventListener("error", () => img.remove());
+  }
 
   const input = container.querySelector("#album-input");
   container.querySelector("#album-add").addEventListener("click", () => input.click());
@@ -126,7 +147,8 @@ const UPLOAD_ERRORS = {
 
 async function upload(files) {
   if (uploading) return;
-  uploading = { done: 0, total: files.length };
+  const previews = files.map((f) => URL.createObjectURL(f));
+  uploading = { done: 0, total: files.length, previews };
   render();
   let failed = 0;
   // api.post binds the *current* child on every request: stop the batch if
@@ -157,6 +179,7 @@ async function upload(files) {
     await store.refresh("album").catch(() => {}); // the new thumbnail shows up at once
   }
   uploading = null;
+  previews.forEach((u) => URL.revokeObjectURL(u));
   render();
   if (failed === 0) showToast(t("album_uploaded"), { type: "success" });
 }
