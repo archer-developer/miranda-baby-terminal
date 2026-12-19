@@ -21,7 +21,7 @@ let unsubs = [];
 let offline = false;
 // Session-memory "last used" hints (§5.2–5.3); device storage holds only
 // the §4.1 preference keys, so these live in memory.
-let lastType = "";
+let lastType = "breast";
 let lastFormula = "";
 let lastPlace = "";
 
@@ -193,9 +193,16 @@ function openTypePicker() {
         </div>
         <div class="picker-detail mt-4"></div>`;
       const detail = body.querySelector(".picker-detail");
+      const ON = ["border-(--color-accent-emphasis)", "bg-(--color-accent)/10", "text-(--color-accent-emphasis)"];
+      const OFF = ["border-(--color-border)", "bg-(--color-surface-2)/50", "text-(--color-text)", "hover:bg-(--color-surface-2)"];
       for (const btn of body.querySelectorAll("[data-type]")) {
         btn.addEventListener("click", () => {
           lastType = btn.dataset.type;
+          for (const b of body.querySelectorAll("[data-type]")) {
+            const on = b === btn;
+            b.classList.remove(...(on ? OFF : ON));
+            b.classList.add(...(on ? ON : OFF));
+          }
           ctl.markDirty();
           renderTypeDetail(detail, btn.dataset.type, ctl);
         });

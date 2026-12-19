@@ -58,6 +58,13 @@ export function showToast(message, { type = "info", actionLabel, onAction, durat
     el.appendChild(close);
   }
 
+  // Tap anywhere on the toast to dismiss it; the buttons keep their own
+  // behaviour (the undo action must run its handler, not just close).
+  el.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    dismiss();
+  });
+
   root.appendChild(el);
   timer = setTimeout(dismiss, duration);
   return dismiss;
