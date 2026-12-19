@@ -189,20 +189,30 @@ async function upload(files) {
 }
 
 // --- full-screen viewer ---
+// Swipe left/right (or the arrow keys) pages through the album in the order
+// of the grid; the list is the one on screen when the viewer opened, minus
+// photos deleted since.
+
+const SWIPE_MIN_PX = 60;
+const SLIDE_MS = 180;
 
 function openViewer(id, opener) {
   closeViewer();
   clientlog.log("album_open", { id });
+  const ids = (data?.photos || []).map((p) => p.id);
   const root = document.createElement("div");
-  root.className = "fixed inset-0 z-[55] flex items-center justify-center bg-black";
+  root.className = "fixed inset-0 z-[55] touch-none select-none overflow-hidden bg-black";
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-label", t("album_photo_alt"));
   // The cached thumbnail shows instantly underneath while the original loads.
   root.innerHTML = `
-    <img src="${photoUrl(id, "thumb")}" alt="" class="absolute inset-0 h-full w-full object-contain blur-sm" aria-hidden="true" />
-    <img id="viewer-full" src="${photoUrl(id, "image")}" alt="${t("album_photo_alt")}"
-         class="absolute inset-0 h-full w-full object-contain opacity-0 transition-opacity duration-200" />
+    <div id="viewer-slide" class="absolute inset-0">
+      <img id="viewer-thumb" alt="" class="absolute inset-0 h-full w-full object-contain blur-sm" aria-hidden="true" draggable="false" />
+      <img id="viewer-full" alt="${t("album_photo_alt")}" draggable="false"
+           class="absolute inset-0 h-full w-full object-contain transition-opacity duration-200" style="opacity:0" />
+    </div>
+    <span id="viewer-counter" class="absolute left-3 top-[calc(12px+env(safe-area-inset-top))] rounded-full bg-black/60 px-3 py-2 text-sm font-medium tabular-nums text-white backdrop-blur"></span>
     <button type="button" id="viewer-close" aria-label="${t("close_button")}"
             class="absolute right-3 top-[calc(12px+env(safe-area-inset-top))] inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white">
       ${icon("close", "h-6 w-6")}
@@ -213,17 +223,105 @@ function openViewer(id, opener) {
     </button>`;
   document.body.appendChild(root);
 
-  const full = root.querySelector("#viewer-full");
-  full.addEventListener("load", () => full.classList.replace("opacity-0", "opacity-100"));
   const onKey = (e) => {
-    // A confirm dialog open on top owns Escape.
-    if (e.key === "Escape" && !document.getElementById("dialog-root").childElementCount) closeViewer();
+    // A confirm dialog open on top owns the keyboard.
+    if (document.getElementById("dialog-root").childElementCount) return;
+    if (e.key === "Escape") closeViewer();
+    else if (e.key === "ArrowLeft") go(-1);
+    else if (e.key === "ArrowRight") go(1);
   };
   document.addEventListener("keydown", onKey);
+  viewer = {
+    root,
+    onKey,
+    opener,
+    ids,
+    index: Math.max(0, ids.indexOf(id)),
+    slide: root.querySelector("#viewer-slide"),
+    animating: false,
+  };
+
   root.querySelector("#viewer-close").addEventListener("click", closeViewer);
-  root.querySelector("#viewer-delete").addEventListener("click", () => deletePhoto(id));
+  root.querySelector("#viewer-delete").addEventListener("click", () => deletePhoto(viewer.ids[viewer.index]));
+  const full = root.querySelector("#viewer-full");
+  full.addEventListener("load", () => {
+    full.style.opacity = "1";
+  });
+  wireSwipe(root);
+  showPhoto();
   root.querySelector("#viewer-close").focus();
-  viewer = { root, onKey, opener };
+}
+
+function showPhoto() {
+  const { root, ids, index } = viewer;
+  const id = ids[index];
+  const full = root.querySelector("#viewer-full");
+  full.style.opacity = "0";
+  root.querySelector("#viewer-thumb").src = photoUrl(id, "thumb");
+  full.src = photoUrl(id, "image");
+  root.querySelector("#viewer-counter").textContent = `${index + 1} / ${ids.length}`;
+}
+
+/** Page by `delta` (+1 = next, i.e. the older photo): the current slide
+ *  slides out, the new photo enters from the opposite side. */
+function go(delta) {
+  const v = viewer;
+  if (!v || v.animating) return;
+  const next = v.index + delta;
+  if (next < 0 || next >= v.ids.length) {
+    snapBack();
+    return;
+  }
+  v.animating = true;
+  v.slide.style.transition = `transform ${SLIDE_MS}ms ease-out`;
+  v.slide.style.transform = `translateX(${-delta * 100}%)`;
+  setTimeout(() => {
+    if (viewer !== v) return; // closed meanwhile
+    v.index = next;
+    showPhoto();
+    v.slide.style.transition = "none";
+    v.slide.style.transform = `translateX(${delta * 100}%)`;
+    void v.slide.offsetWidth; // commit the jump before animating in
+    v.slide.style.transition = `transform ${SLIDE_MS}ms ease-out`;
+    v.slide.style.transform = "translateX(0)";
+    setTimeout(() => {
+      v.animating = false;
+    }, SLIDE_MS);
+  }, SLIDE_MS);
+}
+
+function snapBack() {
+  if (!viewer) return;
+  viewer.slide.style.transition = `transform ${SLIDE_MS}ms ease-out`;
+  viewer.slide.style.transform = "translateX(0)";
+}
+
+function wireSwipe(root) {
+  let startX = null;
+  let dx = 0;
+  root.addEventListener("pointerdown", (e) => {
+    if (viewer.animating || e.target.closest("button")) return;
+    startX = e.clientX;
+    dx = 0;
+    viewer.slide.style.transition = "none";
+    root.setPointerCapture(e.pointerId);
+  });
+  root.addEventListener("pointermove", (e) => {
+    if (startX === null) return;
+    dx = e.clientX - startX;
+    // Rubber-band at the first/last photo.
+    const atEdge = (dx > 0 && viewer.index === 0) || (dx < 0 && viewer.index === viewer.ids.length - 1);
+    viewer.slide.style.transform = `translateX(${atEdge ? dx * 0.3 : dx}px)`;
+  });
+  const end = () => {
+    if (startX === null) return;
+    startX = null;
+    if (dx <= -SWIPE_MIN_PX) go(1);
+    else if (dx >= SWIPE_MIN_PX) go(-1);
+    else snapBack();
+  };
+  root.addEventListener("pointerup", end);
+  root.addEventListener("pointercancel", end);
 }
 
 async function deletePhoto(id) {
@@ -233,20 +331,28 @@ async function deletePhoto(id) {
     confirmLabel: t("album_delete"),
     danger: true,
   });
-  if (!ok) return;
+  if (!ok || !viewer) return;
   try {
     await api.del(`/api/photos/${encodeURIComponent(id)}`);
     clientlog.log("album_delete", { id });
   } catch (err) {
-    // Already gone (deleted on the other phone): just refresh below.
+    // Already gone (deleted on the other phone): just carry on below.
     if (err.status !== 404) {
       clientlog.log("album_delete_failed", { id, code: err.code });
       showToast(t("album_delete_failed"), { type: "error" });
       return;
     }
   }
-  closeViewer();
   showToast(t("album_deleted"), { type: "success" });
+  // Stay in the viewer on the neighbouring photo; close after the last one.
+  if (viewer) {
+    viewer.ids = viewer.ids.filter((x) => x !== id);
+    if (viewer.ids.length === 0) closeViewer();
+    else {
+      viewer.index = Math.min(viewer.index, viewer.ids.length - 1);
+      showPhoto();
+    }
+  }
   await store.refresh("album").catch(() => {});
 }
 

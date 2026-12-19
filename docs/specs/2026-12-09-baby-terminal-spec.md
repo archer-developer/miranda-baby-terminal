@@ -467,6 +467,7 @@ A fourth tab, "Baby album" (`#/album`), shows the child's photos as square thumb
 - **Storage.** Bytes sit behind the `album.Blobs` interface (local directory `data/photos/` today; the next iteration swaps in a NAS/Synology implementation without an API change). The `photos` table (`data/album.db`) holds id, child, uploader, content type, original and thumbnail sizes, width/height, created-at; a listed photo always has both files (files first, row last, rollback on failure).
 - **Access.** Upload needs read access to the child (the card has no photo permission); the uploader is recorded but not shown.
 - **Config.** `album.enabled` (default `true`), `album.dir`, `album.db_path`, `album.max_upload_mb`. The reverse proxy must allow bodies of that size (`client_max_body_size`).
+- **Paging.** In the full-screen viewer a horizontal swipe (or ←/→) moves to the neighbouring photo in grid order with a slide animation, rubber-banding at the first and last; a counter shows "n / total".
 - **Delete.** `DELETE /api/photos/{id}` → `204`, `404` as above; the full-screen viewer has a trash button with a confirmation dialog. Same rule as upload: anyone who can see the child. The row is removed first, then both files.
 - **iPhone Live Photos.** From a web form iOS gives only the still frame (a JPEG; Safari converts HEIC for `image/*` inputs), so a Live Photo is stored as an ordinary photo — the motion part is not stored. A raw HEIC/HEIF that still reaches the page is re-encoded to JPEG in the browser before upload.
 - **Not in rev 6:** edit, captions, albums, video.
@@ -825,3 +826,4 @@ server {
 - [ ] S-95 [UI] "Add photo" opens the gallery, shows progress per file, refreshes the grid and toasts failures by cause (too large, unsupported) (rev 6)
 - [ ] S-96 [UI] Tapping a thumbnail opens the photo full screen with a ✕ close button (also Esc); leaving the tab or switching child closes it (rev 6)
 - [ ] S-97 [API] `DELETE /api/photos/{id}` needs a session, removes the row and both files, and is `404` for an unreadable child, another child's photo or a malformed id; the viewer confirms before deleting and closes afterwards (rev 6)
+- [ ] S-98 [UI] In the full-screen viewer, swiping left/right (or ←/→) pages to the next/previous photo with a slide, rubber-bands at the ends and shows "n / total"; deleting a photo there moves to its neighbour and closes the viewer after the last one (rev 6)
