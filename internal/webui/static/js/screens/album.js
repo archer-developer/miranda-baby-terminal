@@ -208,13 +208,17 @@ function openViewer(id, opener) {
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-label", t("album_photo_alt"));
-  // The cached thumbnail shows instantly underneath while the original loads.
+  // Three slides ride on one track: previous | current | next. While the
+  // finger drags, the neighbour is already there showing its (cached, blurred)
+  // thumbnail; the original loads on top once a slide becomes current.
+  const slideHtml = `
+      <div class="viewer-slide absolute inset-0">
+        <img alt="" class="viewer-thumb absolute inset-0 h-full w-full object-contain blur-sm" aria-hidden="true" draggable="false" />
+        <img alt="${t("album_photo_alt")}" draggable="false"
+             class="viewer-full absolute inset-0 h-full w-full object-contain transition-opacity duration-200" style="opacity:0" />
+      </div>`;
   root.innerHTML = `
-    <div id="viewer-slide" class="absolute inset-0">
-      <img id="viewer-thumb" alt="" class="absolute inset-0 h-full w-full object-contain blur-sm" aria-hidden="true" draggable="false" />
-      <img id="viewer-full" alt="${t("album_photo_alt")}" draggable="false"
-           class="absolute inset-0 h-full w-full object-contain transition-opacity duration-200" style="opacity:0" />
-    </div>
+    <div id="viewer-slide" class="absolute inset-0">${slideHtml}${slideHtml}${slideHtml}</div>
     <span id="viewer-counter" class="absolute left-3 top-[calc(12px+env(safe-area-inset-top))] rounded-full bg-black/60 px-3 py-2 text-sm font-medium tabular-nums text-white backdrop-blur"></span>
     <button type="button" id="viewer-close" aria-label="${t("close_button")}"
             class="absolute right-3 top-[calc(12px+env(safe-area-inset-top))] inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white">
@@ -242,29 +246,48 @@ function openViewer(id, opener) {
     opener,
     ids,
     index: Math.max(0, ids.indexOf(id)),
-    slide: root.querySelector("#viewer-slide"),
+    slide: root.querySelector("#viewer-slide"), // the track
+    slides: null, // {-1, 0, 1} -> slide element
     animating: false,
   };
+  const els = root.querySelectorAll(".viewer-slide");
+  viewer.slides = { "-1": els[0], 0: els[1], 1: els[2] };
+  for (const el of els) {
+    const full = el.querySelector(".viewer-full");
+    full.addEventListener("load", () => {
+      full.style.opacity = "1";
+    });
+  }
 
   root.querySelector("#viewer-close").addEventListener("click", closeViewer);
   root.querySelector("#viewer-delete").addEventListener("click", () => deletePhoto(viewer.ids[viewer.index]));
-  const full = root.querySelector("#viewer-full");
-  full.addEventListener("load", () => {
-    full.style.opacity = "1";
-  });
   wireSwipe(root);
   showPhoto();
   root.querySelector("#viewer-close").focus();
 }
 
 function showPhoto() {
-  const { root, ids, index } = viewer;
-  const id = ids[index];
-  const full = root.querySelector("#viewer-full");
-  full.style.opacity = "0";
-  root.querySelector("#viewer-thumb").src = photoUrl(id, "thumb");
-  full.src = photoUrl(id, "image");
+  const { root, ids, index, slides } = viewer;
+  for (const k of [-1, 0, 1]) {
+    slides[k].style.transform = `translateX(${k * 100}%)`;
+    setSlide(slides[k], ids[index + k], k === 0);
+  }
   root.querySelector("#viewer-counter").textContent = `${index + 1} / ${ids.length}`;
+}
+
+/** Fill one slide: the thumbnail always, the original only for the current one. */
+function setSlide(el, id, current) {
+  el.hidden = !id;
+  if (!id) return;
+  const thumb = el.querySelector(".viewer-thumb");
+  const full = el.querySelector(".viewer-full");
+  if (el.dataset.id !== id) {
+    el.dataset.id = id;
+    thumb.src = photoUrl(id, "thumb");
+    full.removeAttribute("src");
+    full.style.opacity = "0";
+  }
+  if (current && !full.getAttribute("src")) full.src = photoUrl(id, "image");
 }
 
 /** Page by `delta` (+1 = next, i.e. the older photo): the current slide
@@ -282,16 +305,15 @@ function go(delta) {
   v.slide.style.transform = `translateX(${-delta * 100}%)`;
   setTimeout(() => {
     if (viewer !== v) return; // closed meanwhile
+    // Rotate the slide elements instead of reloading: the neighbour that just
+    // arrived keeps its already-loaded image.
+    const sl = v.slides;
+    v.slides = delta > 0 ? { "-1": sl[0], 0: sl[1], 1: sl["-1"] } : { "-1": sl[1], 0: sl["-1"], 1: sl[0] };
     v.index = next;
-    showPhoto();
     v.slide.style.transition = "none";
-    v.slide.style.transform = `translateX(${delta * 100}%)`;
-    void v.slide.offsetWidth; // commit the jump before animating in
-    v.slide.style.transition = `transform ${SLIDE_MS}ms ease-out`;
     v.slide.style.transform = "translateX(0)";
-    setTimeout(() => {
-      v.animating = false;
-    }, SLIDE_MS);
+    showPhoto();
+    v.animating = false;
   }, SLIDE_MS);
 }
 
