@@ -546,19 +546,20 @@ function onDiaperTap() {
       for (const btn of body.querySelectorAll("[data-diaper]")) {
         btn.addEventListener("click", () => {
           const type = btn.dataset.diaper;
-          ctl.markDirty();
           pendingType = type;
           syncType();
         });
       }
       for (const chip of body.querySelectorAll("[data-color]")) {
         chip.addEventListener("click", () => {
+          ctl.markDirty();
           color = color === chip.dataset.color ? "" : chip.dataset.color;
           syncChips(body, "[data-color]", color);
         });
       }
       for (const chip of body.querySelectorAll("[data-consistency]")) {
         chip.addEventListener("click", () => {
+          ctl.markDirty();
           consistency = consistency === chip.dataset.consistency ? "" : chip.dataset.consistency;
           syncChips(body, "[data-consistency]", consistency);
         });

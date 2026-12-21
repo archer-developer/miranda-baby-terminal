@@ -73,8 +73,18 @@ export function openSheet({ title, build, onClose }) {
     },
     child: entry.child,
   });
-  const first = body.querySelector("input, button, select, textarea");
-  if (first) first.focus({ preventScroll: true });
+  // Only text fields take initial focus. Focusing the first button (a choice
+  // tile) drew a focus ring around it on touch, a second frame next to the
+  // selected state; the panel itself holds focus for screen readers instead.
+  const first = body.querySelector("input, select, textarea");
+  if (first) {
+    first.focus({ preventScroll: true });
+  } else {
+    const panel = wrap.querySelector(".sheet-panel");
+    panel.tabIndex = -1;
+    panel.style.outline = "none";
+    panel.focus({ preventScroll: true });
+  }
   return entry;
 }
 
