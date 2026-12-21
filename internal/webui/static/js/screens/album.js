@@ -201,7 +201,10 @@ function openViewer(id, opener) {
   clientlog.log("album_open", { id });
   const ids = (data?.photos || []).map((p) => p.id);
   const root = document.createElement("div");
-  root.className = "fixed inset-0 z-[55] touch-none select-none overflow-hidden bg-black";
+  // Theme background (not black), and sized past `inset-0`: on iOS standalone
+  // the fixed box can stop short of the bottom edge and leave a strip of another colour.
+  root.className = "fixed left-0 top-0 z-[55] w-full touch-none select-none overflow-hidden bg-(--color-bg)";
+  root.style.height = "max(100lvh, 100dvh, var(--app-height, 0px))";
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-label", t("album_photo_alt"));
