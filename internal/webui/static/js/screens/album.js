@@ -220,10 +220,12 @@ function openViewer(id, opener) {
             class="absolute right-3 top-[calc(12px+env(safe-area-inset-top))] inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white">
       ${icon("close", "h-6 w-6")}
     </button>
-    <button type="button" id="viewer-delete" aria-label="${t("album_delete")}"
-            class="absolute bottom-[calc(16px+env(safe-area-inset-bottom))] right-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white">
+    <div class="pointer-events-none absolute left-0 top-0 w-full" style="height: var(--app-height, 100dvh)">
+      <button type="button" id="viewer-delete" aria-label="${t("album_delete")}"
+            class="pointer-events-auto absolute bottom-[calc(16px+env(safe-area-inset-bottom))] right-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white">
       ${icon("trash", "h-5 w-5")}
-    </button>`;
+    </button>
+    </div>`;
   document.body.appendChild(root);
 
   const onKey = (e) => {
