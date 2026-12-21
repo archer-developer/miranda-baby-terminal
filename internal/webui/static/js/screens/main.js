@@ -493,6 +493,7 @@ function onDiaperTap() {
             </button>`).join("")}
         </div>
         <div class="stool-detail mt-4 space-y-3">
+          <div class="stool-fields space-y-3">
           <div>
             <p class="mb-1.5 text-sm font-medium text-(--color-text-muted)">${t("diaper_stool_color")}</p>
             <div class="flex flex-wrap gap-1.5">
@@ -505,13 +506,15 @@ function onDiaperTap() {
               ${["liquid", "soft", "formed", "hard"].map((c) => `<button type="button" data-consistency="${c}" class="chip rounded-full border border-(--color-border) px-3 py-1.5 text-xs font-medium text-(--color-text-muted)">${t("stool.consistency." + c)}</button>`).join("")}
             </div>
           </div>
+          </div>
           <button type="button" class="save-btn w-full rounded-xl bg-(--color-diaper) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("save_button")}</button>
         </div>`;
 
       const detail = body.querySelector(".stool-detail");
-      // "mixed" is preselected: the stool detail and Save are visible at once,
-      // while wet/dry still log in one tap.
-      let pendingType = "mixed";
+      // "wet" is preselected. Tapping a type only selects it; nothing is
+      // written until Save. Stool colour/consistency apply to dirty/mixed only.
+      const stoolFields = body.querySelector(".stool-fields");
+      let pendingType = "wet";
       let color = "";
       let consistency = "";
 
@@ -529,6 +532,14 @@ function onDiaperTap() {
           b.classList.toggle("border-(--color-diaper)", on);
           b.classList.toggle("bg-(--color-diaper)/15", on);
         }
+        const stool = pendingType === "dirty" || pendingType === "mixed";
+        stoolFields.hidden = !stool;
+        if (!stool) {
+          color = "";
+          consistency = "";
+          syncChips(body, "[data-color]", "");
+          syncChips(body, "[data-consistency]", "");
+        }
       };
       syncType();
 
@@ -536,10 +547,6 @@ function onDiaperTap() {
         btn.addEventListener("click", () => {
           const type = btn.dataset.diaper;
           ctl.markDirty();
-          if (type === "wet" || type === "dry") {
-            logDiaper(btn, type, {});
-            return;
-          }
           pendingType = type;
           syncType();
         });
