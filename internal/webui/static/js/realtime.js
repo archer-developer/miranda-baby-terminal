@@ -10,16 +10,24 @@
 // every open — a reconnect may have missed changes, exactly like the
 // server's "resync" message. The manual refresh triggers (§5.7) stay as
 // the fallback when this channel is down.
+//
+// Sleep/resume: a suspended phone can leave a socket that never fires
+// another event — stuck in CONNECTING, or "open" over a dead connection.
+// onclose alone therefore cannot drive recovery: every attempt has a
+// timeout, and returning to the app replaces the socket outright.
 import * as store from "./store.js";
 import * as api from "./api.js";
 
 const RECONNECT_BASE_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
+const CONNECT_TIMEOUT_MS = 10000;
 const REFRESH_DEBOUNCE_MS = 300;
 
 let active = false;
 let socket = null;
 let reconnectDelay = RECONNECT_BASE_MS;
+let reconnectTimer = null;
+let connectTimer = null;
 let refreshTimer = null;
 let pendingKinds = new Set();
 let pendingAll = false;
@@ -35,8 +43,7 @@ export function stop() {
   active = false;
   clearTimeout(refreshTimer);
   refreshTimer = null;
-  socket?.close();
-  socket = null;
+  discard();
   store.emit("ws", false);
 }
 
@@ -45,27 +52,59 @@ function wsURL() {
   return `${proto}//${location.host}/ws/state`;
 }
 
+// Forget the current socket and any pending attempt. Handlers are detached
+// first: close() on a dead connection may report back much later, or never.
+function discard() {
+  clearTimeout(reconnectTimer);
+  clearTimeout(connectTimer);
+  if (!socket) return;
+  socket.onopen = socket.onclose = socket.onerror = socket.onmessage = null;
+  socket.close();
+  socket = null;
+}
+
+// The current attempt or connection is gone: retry with backoff.
+function lost() {
+  discard();
+  store.emit("ws", false);
+  // Same probe as miranda: if the session really died, api.js's own 401
+  // handling shows the re-login overlay / redirects; nothing to do here.
+  api.get("/api/session").catch(() => {});
+  reconnectTimer = setTimeout(open, reconnectDelay);
+  reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
+}
+
+// Back from sleep or network loss: don't trust the old socket or wait out
+// the backoff. The refetch on open covers whatever was missed.
+function reconnect() {
+  if (!active) return;
+  discard();
+  store.emit("ws", false);
+  reconnectDelay = RECONNECT_BASE_MS;
+  open();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") reconnect();
+});
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) reconnect();
+});
+window.addEventListener("online", reconnect);
+
 function open() {
   if (!active) return;
   const ws = new WebSocket(wsURL());
   socket = ws;
+  connectTimer = setTimeout(lost, CONNECT_TIMEOUT_MS);
 
   ws.onopen = () => {
+    clearTimeout(connectTimer);
     reconnectDelay = RECONNECT_BASE_MS;
     store.emit("ws", true);
     scheduleRefresh(true); // a (re)connect may have missed changes
   };
-  ws.onclose = () => {
-    if (socket === ws) socket = null;
-    if (!active) return;
-    store.emit("ws", false);
-    // Same probe as miranda: if the session really died, api.js's own 401
-    // handling shows the re-login overlay / redirects; nothing to do here.
-    api.get("/api/session").catch(() => {});
-    const delay = reconnectDelay;
-    reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
-    setTimeout(open, delay);
-  };
+  ws.onclose = lost;
   ws.onerror = () => ws.close();
   ws.onmessage = (event) => {
     let msg;
