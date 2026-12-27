@@ -102,3 +102,27 @@ album:
   db_path: "data/album.db"
   # Largest accepted upload, in MB (1..100).
   max_upload_mb: 25
+
+# Periodic backups (internal/backup), same block in every Miranda service.
+# Off by default: dir is deployment-specific (production: the NAS mount,
+# /home/archer/.backups/miranda-baby-terminal). When enabled, every run packs album.db and push.db (snapshots), config/*.yaml, .env and data/tls (the pinned upstream CA certificates)
+# into dir/miranda-baby-terminal-<UTC timestamp>.tar.gz with a manifest.json, and keeps
+# the newest retention_count archives.
+#
+# Everything is staged and verified in temp_dir (local disk) first; only a
+# finished archive is written to dir, as .tar.gz.part + atomic rename. This
+# is deliberate: SQLite's VACUUM INTO cannot lock a destination file on a
+# CIFS/SMB mount ("database is locked (5)").
+#
+# The schedule is anchored on the newest archive already in dir, so deploys
+# and restarts do not skip a run. `./miranda-baby-terminal backup` runs one cycle on demand
+# (regardless of enabled) and exits.
+backup:
+  enabled: false
+  dir: "/home/archer/.backups/miranda-baby-terminal"
+  temp_dir: ""            # empty = os.TempDir(); must be local disk
+  # Also pack album.dir (the photo originals and thumbnails). Off by default:
+  # they are not in the database, so turn it on if the album is local-only.
+  include_files: false
+  interval_minutes: 1440  # once a day
+  retention_count: 7      # keep the 7 newest archives; 0 = keep all

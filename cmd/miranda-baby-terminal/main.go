@@ -88,7 +88,15 @@ func main() {
 	defer closeLogger()
 	logger = realLogger
 
-	if err := run(cfg, logger); err != nil {
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		if err := runBackupOnce(cfg, cfgDir, logger); err != nil {
+			logger.Error("fatal", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if err := run(cfg, cfgDir, logger); err != nil {
 		logger.Error("fatal", "error", err)
 		os.Exit(1)
 	}
@@ -127,7 +135,7 @@ func configFilePaths(cfgDir string, logger *slog.Logger) ([]string, error) {
 	return paths, nil
 }
 
-func run(cfg config.Config, logger *slog.Logger) error {
+func run(cfg config.Config, cfgDir string, logger *slog.Logger) error {
 	// Both upstreams authenticate with static tokens named by config; an
 	// empty token must fail closed at startup, never at the first request.
 	authToken := os.Getenv(cfg.Auth.TokenEnv)
@@ -161,6 +169,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	defer startBackup(ctx, cfg, cfgDir, logger)()
 
 	// Live journal-change subscription to the card (card ADR 015): the
 	// same token and pinned CA as the MCP client, feeding /ws/state so the

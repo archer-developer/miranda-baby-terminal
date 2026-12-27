@@ -38,6 +38,7 @@ type Config struct {
 	Logging      LoggingConfig     `yaml:"logging"`
 	Push         PushConfig        `yaml:"push"`
 	Album        AlbumConfig       `yaml:"album"`
+	Backup       BackupConfig      `yaml:"backup"`
 }
 
 // TLSConfig controls the terminal's own HTTPS listener. In production the
@@ -141,6 +142,16 @@ func Default() Config {
 			Dir:         "data/photos",
 			DBPath:      "data/album.db",
 			MaxUploadMB: 25,
+		},
+		// Disabled by default: Dir is deployment-specific (production: a
+		// NAS mount), so there is no safe default to silently write to.
+		Backup: BackupConfig{
+			Enabled:         false,
+			Dir:             "./data/backups",
+			TempDir:         "",
+			IncludeFiles:    false,
+			IntervalMinutes: 24 * 60,
+			RetentionCount:  7,
 		},
 	}
 }
@@ -251,7 +262,7 @@ func (c Config) validate() error {
 			return fmt.Errorf("config: album.max_upload_mb must be between 1 and 100, got %d", c.Album.MaxUploadMB)
 		}
 	}
-	return nil
+	return c.Backup.validate()
 }
 
 // validateHTTPSOrigin requires an absolute https origin (scheme + host, no
@@ -269,6 +280,53 @@ func validateHTTPSOrigin(raw string) error {
 	}
 	if u.Path != "" && u.Path != "/" {
 		return fmt.Errorf("must be an origin without a path, got %q", raw)
+	}
+	return nil
+}
+
+// BackupConfig controls periodic backups (internal/backup): VACUUM INTO
+// snapshots of the SQLite stores, plus config/*.yaml, .env and data/tls
+// (pinned upstream CA certificates), packed into one timestamped tar.gz that is copied
+// atomically into Dir. The same block, with the same fields and defaults,
+// exists in every Miranda service.
+//
+// Opt-in (Enabled defaults false): Dir is deployment-specific, usually an
+// absolute path on a separately mounted disk (production:
+// /home/archer/.backups/<service>, a NAS mount), so backups survive losing
+// the machine. Everything is staged on local disk (TempDir) and only a
+// finished, verified archive is ever written to Dir, because SQLite cannot
+// VACUUM INTO a file on a network mount.
+type BackupConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Dir is where finished archives are written; created if missing.
+	Dir string `yaml:"dir"`
+	// TempDir is the local-disk staging area. Empty means os.TempDir().
+	// Must not be a network mount.
+	TempDir string `yaml:"temp_dir"`
+	// IncludeFiles also packs album.dir (photo originals and thumbnails).
+	// Off by default: they are not in the database, so turn it on when
+	// the album is local-only and nothing else backs the photos up.
+	IncludeFiles bool `yaml:"include_files"`
+	// IntervalMinutes is the backup cadence. It is anchored on the newest
+	// archive already in Dir, so restarts and deploys do not skip a run.
+	IntervalMinutes int `yaml:"interval_minutes"`
+	// RetentionCount is how many of the newest archives to keep; 0 keeps
+	// all.
+	RetentionCount int `yaml:"retention_count"`
+}
+
+func (b BackupConfig) validate() error {
+	if !b.Enabled {
+		return nil
+	}
+	if b.Dir == "" {
+		return fmt.Errorf("config: backup.dir must not be empty when backup.enabled is true")
+	}
+	if b.IntervalMinutes < 1 {
+		return fmt.Errorf("config: backup.interval_minutes must be at least 1 when backup.enabled is true")
+	}
+	if b.RetentionCount < 0 {
+		return fmt.Errorf("config: backup.retention_count must not be negative")
 	}
 	return nil
 }
