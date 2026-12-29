@@ -87,7 +87,7 @@ func TestComputeState_OpenFeedingDefinition(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			state, err := ComputeState([]Feeding{tc.feeding}, nil, nil, now, loc)
+			state, err := ComputeState([]Feeding{tc.feeding}, nil, nil, nil, now, loc)
 			require.NoError(t, err)
 			if tc.open {
 				assert.NotNil(t, state.OpenFeeding)
@@ -106,7 +106,7 @@ func TestComputeState_MostRecentOpenFeedingWins(t *testing.T) {
 		{FeedingID: "new", Type: "breast", StartedAt: now.Add(-5 * time.Minute).Format(cardTimeLayout)},
 		{FeedingID: "old", Type: "formula", StartedAt: now.Add(-1 * time.Hour).Format(cardTimeLayout)},
 	}
-	state, err := ComputeState(feedings, nil, nil, now, loc)
+	state, err := ComputeState(feedings, nil, nil, nil, now, loc)
 	require.NoError(t, err)
 	require.NotNil(t, state.OpenFeeding)
 	assert.Equal(t, "new", state.OpenFeeding.FeedingID)
@@ -120,12 +120,12 @@ func TestComputeState_StaleSleep(t *testing.T) {
 	fresh := Sleep{SleepID: "fresh", Type: "nap", StartedAt: now.Add(-2 * time.Hour).Format(cardTimeLayout), Open: true}
 	stale := Sleep{SleepID: "stale", Type: "night", StartedAt: now.Add(-17 * time.Hour).Format(cardTimeLayout), Open: true}
 
-	state, err := ComputeState(nil, nil, []Sleep{fresh}, now, loc)
+	state, err := ComputeState(nil, nil, []Sleep{fresh}, nil, now, loc)
 	require.NoError(t, err)
 	assert.NotNil(t, state.OpenSleep)
 	assert.Nil(t, state.StaleSleep)
 
-	state, err = ComputeState(nil, nil, []Sleep{stale}, now, loc)
+	state, err = ComputeState(nil, nil, []Sleep{stale}, nil, now, loc)
 	require.NoError(t, err)
 	assert.Nil(t, state.OpenSleep)
 	require.NotNil(t, state.StaleSleep)
@@ -143,7 +143,7 @@ func TestComputeState_ClosedSleepsAreNeverOpen(t *testing.T) {
 		{SleepID: "nap", Type: "nap", StartedAt: now.Add(-2 * time.Hour).Format(cardTimeLayout), EndedAt: now.Add(-1 * time.Hour).Format(cardTimeLayout)},
 		{SleepID: "night", Type: "night", StartedAt: now.Add(-20 * time.Hour).Format(cardTimeLayout), EndedAt: now.Add(-12 * time.Hour).Format(cardTimeLayout)},
 	}
-	state, err := ComputeState(nil, nil, closed, now, loc)
+	state, err := ComputeState(nil, nil, closed, nil, now, loc)
 	require.NoError(t, err)
 	assert.Nil(t, state.OpenSleep)
 	assert.Nil(t, state.StaleSleep)
@@ -154,7 +154,7 @@ func TestComputeState_ClosedSleepsAreNeverOpen(t *testing.T) {
 		{SleepID: "closed-newer", Type: "nap", StartedAt: now.Add(-1 * time.Hour).Format(cardTimeLayout), EndedAt: now.Add(-30 * time.Minute).Format(cardTimeLayout)},
 	}, closed...)
 	withOpen = append(withOpen, Sleep{SleepID: "open-older", Type: "night", StartedAt: now.Add(-3 * time.Hour).Format(cardTimeLayout)})
-	state, err = ComputeState(nil, nil, withOpen, now, loc)
+	state, err = ComputeState(nil, nil, withOpen, nil, now, loc)
 	require.NoError(t, err)
 	require.NotNil(t, state.OpenSleep)
 	assert.Equal(t, "open-older", state.OpenSleep.SleepID)
@@ -174,7 +174,7 @@ func TestComputeState_LastFields(t *testing.T) {
 		{SleepID: "closed", Type: "night", StartedAt: now.Add(-10 * time.Hour).Format(cardTimeLayout), EndedAt: now.Add(-4 * time.Hour).Format(cardTimeLayout)},
 	}
 
-	state, err := ComputeState(feedings, diapers, sleeps, now, loc)
+	state, err := ComputeState(feedings, diapers, sleeps, nil, now, loc)
 	require.NoError(t, err)
 	require.NotNil(t, state.LastFeeding)
 	assert.Equal(t, "closed", state.LastFeeding.FeedingID)
@@ -189,13 +189,14 @@ func TestFetchState_WindowsAndIdentity(t *testing.T) {
 		"medical.list_feedings": map[string]any{"entries": []any{}},
 		"medical.list_diapers":  map[string]any{"entries": []any{}},
 		"medical.list_sleeps":   map[string]any{"entries": []any{}},
+		"medical.list_walks":    map[string]any{"entries": []any{}},
 	}}
 	child := config.ChildConfig{ID: "kid", Timezone: "Europe/Minsk"}
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, minsk(t))
 
 	_, err := FetchState(context.Background(), card, "alice", child, now)
 	require.NoError(t, err)
-	require.Len(t, card.calls, 3)
+	require.Len(t, card.calls, 4)
 
 	byTool := map[string]map[string]any{}
 	for _, c := range card.calls {
@@ -207,6 +208,7 @@ func TestFetchState_WindowsAndIdentity(t *testing.T) {
 	assert.Equal(t, "2026-12-11", byTool["medical.list_feedings"]["from"])
 	assert.Equal(t, "2026-12-12", byTool["medical.list_feedings"]["to"])
 	assert.Equal(t, "2026-12-10", byTool["medical.list_sleeps"]["from"], "sleeps reach back two days")
+	assert.Equal(t, "2026-12-10", byTool["medical.list_walks"]["from"], "walks reach back two days for a stale open one")
 }
 
 func TestLogFeeding_WrapsSingleEntry(t *testing.T) {
@@ -260,4 +262,50 @@ func TestDeleteEntry_Kinds(t *testing.T) {
 
 	_, err := DeleteEntry(context.Background(), &stubCard{}, "alice", "vital", "x1")
 	assert.ErrorContains(t, err, "unknown entry kind")
+}
+
+func TestComputeState_WalkOpenStaleAndLastEnd(t *testing.T) {
+	loc := minsk(t)
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, loc)
+	cardTime := func(offset time.Duration) string { return now.Add(offset).Format(cardTimeLayout) }
+
+	open, err := ComputeState(nil, nil, nil, []Walk{{WalkID: "w1", StartedAt: cardTime(-30 * time.Minute), Open: true}}, now, loc)
+	require.NoError(t, err)
+	require.NotNil(t, open.OpenWalk)
+	assert.Nil(t, open.StaleWalk)
+	assert.Equal(t, "w1", open.OpenWalk.WalkID)
+	assert.Empty(t, open.LastWalkEnd, "an open walk is not a last end")
+
+	stale, err := ComputeState(nil, nil, nil, []Walk{{WalkID: "w2", StartedAt: cardTime(-17 * time.Hour), Open: true}}, now, loc)
+	require.NoError(t, err)
+	assert.Nil(t, stale.OpenWalk)
+	require.NotNil(t, stale.StaleWalk)
+	assert.Equal(t, "w2", stale.StaleWalk.WalkID)
+
+	closed, err := ComputeState(nil, nil, nil, []Walk{
+		{WalkID: "open", StartedAt: cardTime(-10 * time.Minute), Open: true},
+		{WalkID: "done", StartedAt: cardTime(-3 * time.Hour), EndedAt: cardTime(-2 * time.Hour)},
+	}, now, loc)
+	require.NoError(t, err)
+	assert.NotEmpty(t, closed.LastWalkEnd)
+	assert.Equal(t, FormatBrowser(now.Add(-2*time.Hour), loc), closed.LastWalkEnd)
+}
+
+func TestWalk_View(t *testing.T) {
+	loc := minsk(t)
+	w := Walk{WalkID: "w1", StartedAt: "2026-12-12 10:00", EndedAt: "2026-12-12 10:45", LoggedBy: "mom"}
+	view, err := w.View(loc)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-12T10:00:00+03:00", view.StartedAt)
+	assert.Equal(t, "2026-12-12T10:45:00+03:00", view.EndedAt)
+}
+
+func TestDeleteEntry_Walk(t *testing.T) {
+	card := &stubCard{out: map[string]any{"medical.delete_walk": map[string]any{"deleted": true}}}
+	ok, err := DeleteEntry(context.Background(), card, "alice", "walk", "walk_1")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	require.Len(t, card.calls, 1)
+	assert.Equal(t, "medical.delete_walk", card.calls[0].tool)
+	assert.Equal(t, "walk_1", card.calls[0].args["walkId"])
 }

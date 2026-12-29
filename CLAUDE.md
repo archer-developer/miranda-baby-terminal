@@ -8,8 +8,11 @@ and medical card. Part of the Miranda family; the product requirements are
 spec rev 5). Family-wide rules: the workspace `STANDARDS.md` (synced copy
 in this repo) and `miranda-service-skeleton`'s CLAUDE.md.
 
-**Current state (push added 2026-12-17, spec rev 5, not yet deployed or
-phone-verified; enabling needs VAPID keys + `push.*` config on the host):** live and owner-confirmed (deployed since 2026-12-12,
+**Current state (walk journal added 2026-12-29, spec rev 7, not yet
+deployed: the card must first deploy `log_walk`/`finish_walk`/`list_walks`/
+`delete_walk` and add them to the terminal token's `allowed_tools`; push
+added 2026-12-17, spec rev 5, not yet deployed or phone-verified; enabling
+needs VAPID keys + `push.*` config on the host):** live and owner-confirmed (deployed since 2026-12-12,
 host archer@miranda behind the nginx-proxy container at
 baby.miranda.phoenixfw.net) — the full §3.2 API (auth relays, session
 middleware, state/days/medcard/journal routes, /ws/state) and the PWA

@@ -1,7 +1,7 @@
-// Main screen (P2, §7.2): three full-width action buttons ≥96 px, open
-// feeding/sleep turn active with live timers (clock skew corrected by
-// serverTime, S-43), both fit a 360×640 viewport. Sheets: feeding type
-// picker / finish, diaper, sleep finish / stale (§5.2–5.3, §8).
+// Main screen (P2, §7.2): full-width action buttons ≥96 px, open
+// feeding/sleep/walk turn active with live timers (clock skew corrected by
+// serverTime, S-43), all fit a 360×640 viewport. Sheets: feeding type
+// picker / finish, diaper, sleep finish / stale, walk stale (§5.2–5.3, §8).
 import * as api from "../api.js";
 import * as store from "../store.js";
 import * as sheet from "../sheet.js";
@@ -104,6 +104,8 @@ function render() {
   const open = state.openFeeding;
   const openSleep = state.openSleep;
   const stale = state.staleSleep;
+  const openWalk = state.openWalk;
+  const staleWalk = state.staleWalk;
 
   const feedTitle = open
     ? open.breastSide
@@ -127,11 +129,25 @@ function render() {
       ? t("last_sleep", fmtAgo(state.lastSleepEnd))
       : t("sleep_empty_hint");
 
+  const walkTitle = staleWalk
+    ? t("walk_stale_action", fmtTime(staleWalk.startedAt))
+    : openWalk
+      ? t("walk_finish_action")
+      : t("walk_start_action");
+  const walkSub = openWalk
+    ? `<span data-timer-start="${openWalk.startedAt}" class="text-2xl font-bold tabular-nums">00:00</span>`
+    : state.lastWalkEnd
+      ? t("last_walk", fmtAgo(state.lastWalkEnd))
+      : t("walk_empty_hint");
+
   const activeFeed = open
     ? "border-2 border-(--color-feed) bg-(--color-feed)/15 text-(--color-feed-text)"
     : "border border-(--color-border) bg-(--color-surface)/70 text-(--color-text)";
   const activeSleep = openSleep || stale
     ? "border-2 border-(--color-sleep) bg-(--color-sleep)/15 text-(--color-sleep-text)"
+    : "border border-(--color-border) bg-(--color-surface)/70 text-(--color-text)";
+  const activeWalk = openWalk || staleWalk
+    ? "border-2 border-(--color-accent-emphasis) bg-(--color-accent)/15 text-(--color-accent-emphasis)"
     : "border border-(--color-border) bg-(--color-surface)/70 text-(--color-text)";
 
   container.innerHTML = `
@@ -161,12 +177,21 @@ function render() {
           <span class="mt-1 block text-sm opacity-80">${sleepSub}</span>
         </span>
       </button>
+      <button type="button" data-act="walk" ${disabled() ? "disabled" : ""}
+              class="flex min-h-24 items-center gap-4 rounded-2xl px-5 py-4 text-left transition-colors ${activeWalk} ${dis}">
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-accent)/15 text-3xl" aria-hidden="true">🚶</span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-lg font-semibold leading-tight">${walkTitle}</span>
+          <span class="mt-1 block text-sm opacity-80">${walkSub}</span>
+        </span>
+      </button>
       ${state.extraOpenFeedings > 0 ? `<a href="#/day" class="text-center text-sm font-medium text-(--color-accent-emphasis)">${t("extra_open_feedings", state.extraOpenFeedings)}</a>` : ""}
     </div>`;
 
   container.querySelector('[data-act="feeding"]').addEventListener("click", onFeedingTap);
   container.querySelector('[data-act="diaper"]').addEventListener("click", onDiaperTap);
   container.querySelector('[data-act="sleep"]').addEventListener("click", onSleepTap);
+  container.querySelector('[data-act="walk"]').addEventListener("click", onWalkTap);
   tick();
 }
 
@@ -709,6 +734,98 @@ function openStaleSheet(sl) {
           await api.del(`/api/entries/sleep/${sl.sleepId}`);
           await store.refreshAfterWrite();
           showToast(t("sleep_deleted"), { type: "success" });
+          ctl.close();
+        }).catch(() => {});
+      });
+    },
+  });
+}
+
+// --- walk ---
+
+async function onWalkTap(e) {
+  const btn = e.currentTarget;
+  clientlog.log("walk_tap", { open: !!state?.openWalk, stale: !!state?.staleWalk });
+
+  if (state?.staleWalk) {
+    openWalkStaleSheet(state.staleWalk);
+    return;
+  }
+  if (state?.openWalk) {
+    const wlk = state.openWalk;
+    await doWrite(btn, async () => {
+      const res = await api.post("/api/walks/finish", {});
+      await afterWrite(t("undo_walk_finished"), undo.revertFinishWalk(res.walk));
+    }).catch(() => {});
+    return;
+  }
+
+  // "Начать прогулку": one tap, no options.
+  await doWrite(btn, async () => {
+    let res;
+    try {
+      res = await api.post("/api/walks/start", {});
+    } catch (err) {
+      // An open walk older than the fetch window: the card says "already
+      // open" but state shows none — offer the return-time sheet.
+      if (err.status === 409 && !store.get("state")?.openWalk) {
+        openWalkStaleSheet(null);
+        return;
+      }
+      throw err;
+    }
+    await afterWrite(t("undo_walk_started"), undo.revertDelete("walk", res.walk.walkId));
+  }).catch(() => {});
+}
+
+/** staleWalk sheet — also used when the card reports an open walk older
+ *  than the fetch window (walk may be null then; no id is needed to close). */
+function openWalkStaleSheet(wlk) {
+  const startMs = wlk ? Date.parse(wlk.startedAt) : null;
+  const maxEnd = startMs ? new Date(startMs + 16 * 3600000) : new Date(Date.now() + 3600000);
+  sheet.openSheet({
+    title: t("walk_stale_title"),
+    build: (body, ctl) => {
+      body.innerHTML = `
+        <div class="space-y-4">
+          <p class="text-sm text-(--color-text-muted)">${t("walk_stale_question")}</p>
+          <input name="endedAt" type="datetime-local" required class="w-full rounded-xl border border-(--color-border-strong) bg-(--color-bg) px-3.5 py-2.5 text-sm" />
+          <button type="button" class="save-btn w-full rounded-xl bg-(--color-accent-emphasis) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("save_button")}</button>
+          ${wlk ? `<button type="button" class="delete-btn w-full rounded-xl border border-(--color-danger-border) px-4 py-2.5 text-sm font-medium text-(--color-danger-text) hover:bg-(--color-danger-bg)">${t("walk_delete")}</button>` : ""}
+        </div>`;
+      const endInput = body.querySelector('[name="endedAt"]');
+      endInput.value = toLocalInput(new Date(Math.min(Date.now(), maxEnd.getTime())));
+      endInput.max = toLocalInput(maxEnd);
+      if (startMs) endInput.min = toLocalInput(new Date(startMs));
+      endInput.addEventListener("input", () => ctl.markDirty());
+
+      body.querySelector(".save-btn").addEventListener("click", async (e) => {
+        if (!endInput.value) return;
+        const endedAt = new Date(endInput.value);
+        if (startMs && endedAt.getTime() > startMs + 16 * 3600000) {
+          showToast(t("walk_stale_range"), { type: "error" });
+          return;
+        }
+        await doWrite(e.target, async () => {
+          await api.post("/api/walks/finish", { endedAt: endedAt.toISOString() });
+          await store.refreshAfterWrite();
+          showToast(t("walk_finished_toast"), { type: "success" });
+          ctl.close();
+        }).catch(() => {});
+      });
+
+      body.querySelector(".delete-btn")?.addEventListener("click", async () => {
+        const ok = await confirmDialog({
+          title: t("walk_stale_title"),
+          message: t("delete_confirm_message"),
+          confirmLabel: t("delete_button"),
+          danger: true,
+        });
+        if (!ok) return;
+        await doWrite(null, async () => {
+          await api.del(`/api/entries/walk/${wlk.walkId}`);
+          await store.refreshAfterWrite();
+          showToast(t("walk_deleted"), { type: "success" });
           ctl.close();
         }).catch(() => {});
       });

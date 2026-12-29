@@ -32,6 +32,8 @@ func (s *Server) registerDataRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/diapers", s.requireSession(s.markOrigin("diaper", s.handleDiaper)))
 	mux.HandleFunc("POST /api/sleeps/start", s.requireSession(s.markOrigin("sleep", s.handleSleepStart)))
 	mux.HandleFunc("POST /api/sleeps/finish", s.requireSession(s.markOrigin("sleep", s.handleSleepFinish)))
+	mux.HandleFunc("POST /api/walks/start", s.requireSession(s.markOrigin("walk", s.handleWalkStart)))
+	mux.HandleFunc("POST /api/walks/finish", s.requireSession(s.markOrigin("walk", s.handleWalkFinish)))
 	mux.HandleFunc("DELETE /api/entries/{kind}/{id}", s.requireSession(s.handleDeleteEntry))
 	mux.HandleFunc("POST /api/client-log", s.requireSession(s.handleClientLog))
 }
@@ -438,12 +440,77 @@ func (s *Server) writeSleepView(w http.ResponseWriter, r *http.Request, sl journ
 	writeJSON(w, http.StatusOK, map[string]any{"sleep": view})
 }
 
+func (s *Server) handleWalkStart(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		StartedAt string `json:"startedAt"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	user, child, ok := s.childAndUser(w, r)
+	if !ok {
+		return
+	}
+
+	entry := map[string]any{}
+	if in.StartedAt != "" {
+		entry["startedAt"] = in.StartedAt
+	}
+	// No endedAt: the walk is open until finish_walk.
+
+	wlk, err := journal.LogWalk(r.Context(), s.card, user, child, entry)
+	if err != nil {
+		writeCardError(w, err, true)
+		return
+	}
+	s.writeWalkView(w, r, wlk)
+}
+
+func (s *Server) handleWalkFinish(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		EndedAt string `json:"endedAt"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	user, child, ok := s.childAndUser(w, r)
+	if !ok {
+		return
+	}
+
+	patch := map[string]any{}
+	if in.EndedAt != "" {
+		patch["endedAt"] = in.EndedAt
+	}
+
+	wlk, err := journal.FinishWalk(r.Context(), s.card, user, child, patch)
+	if err != nil {
+		writeCardError(w, err, true)
+		return
+	}
+	s.writeWalkView(w, r, wlk)
+}
+
+func (s *Server) writeWalkView(w http.ResponseWriter, r *http.Request, wlk journal.Walk) {
+	loc, apiErr := s.childLocation(r)
+	if apiErr != nil {
+		writeError(w, apiErr.status, apiErr.code, apiErr.message)
+		return
+	}
+	view, err := wlk.View(loc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "bad card timestamp")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"walk": view})
+}
+
 func (s *Server) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	switch kind {
-	case "feeding", "diaper", "sleep":
+	case "feeding", "diaper", "sleep", "walk":
 	default:
-		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "kind must be feeding, diaper or sleep")
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "kind must be feeding, diaper, sleep or walk")
 		return
 	}
 	sess, _ := sessionFromCtx(r.Context())

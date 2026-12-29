@@ -46,6 +46,7 @@ type DayStats struct {
 	Sleep        SleepStats   `json:"sleep"`
 	AwakeMinutes int          `json:"awakeMinutes"`
 	Diapers      DiaperStats  `json:"diapers"`
+	Walks        WalkStats    `json:"walks"`
 	Entries      []DayEntry   `json:"entries"`
 	Incomplete   bool         `json:"incomplete,omitempty"`
 }
@@ -93,6 +94,21 @@ type DiaperStats struct {
 	LastAt string         `json:"lastAt,omitempty"`
 }
 
+// OpenWalk is the day's running walk: its start and elapsed minutes.
+type OpenWalk struct {
+	StartedAt      string `json:"startedAt"`
+	ElapsedMinutes int    `json:"elapsedMinutes"`
+}
+
+// WalkStats counts the day's walks (by start day) and sums closed durations;
+// an open walk (≤ 16 h) adds elapsed minutes and is called out separately.
+type WalkStats struct {
+	Count        int       `json:"count"`
+	TotalMinutes int       `json:"totalMinutes"`
+	LastAt       string    `json:"lastAt,omitempty"`
+	Open         *OpenWalk `json:"open,omitempty"`
+}
+
 // DayEntry is one line of the day's chronological list. Summary is
 // localized server-side from the shared i18n catalog (spec §7.8). Type and
 // BreastSide ride along for feedings so the Day detail sheet can prefill
@@ -114,7 +130,7 @@ type DayEntry struct {
 // for entry summaries. anchor selects the newer day of the pair (any time
 // inside it); zero means now, i.e. the default today/yesterday pair. For a
 // past anchor the newer window is the full day, not up to now.
-func ComputeDays(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now, anchor time.Time, loc *time.Location, strings map[string]string) (Days, error) {
+func ComputeDays(feedings []Feeding, diapers []Diaper, sleeps []Sleep, walks []Walk, now, anchor time.Time, loc *time.Location, strings map[string]string) (Days, error) {
 	local := now.In(loc)
 	if !anchor.IsZero() {
 		local = anchor.In(loc)
@@ -183,6 +199,20 @@ func ComputeDays(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now, anch
 			return Days{}, err
 		}
 		if err := addSleep(&today, &yesterday, s, started, todayStart, yesterdayStart, now, newerEnd, loc, strings); err != nil {
+			return Days{}, err
+		}
+	}
+
+	for _, w := range walks {
+		started, err := ParseCardTime(w.StartedAt, loc)
+		if err != nil {
+			return Days{}, err
+		}
+		day := dayOf(started)
+		if day == nil {
+			continue
+		}
+		if err := addWalk(day, w, started, now, loc, strings); err != nil {
 			return Days{}, err
 		}
 	}
@@ -359,6 +389,57 @@ func addSleep(today, yesterday *DayStats, s Sleep, started, todayStart, yesterda
 	return nil
 }
 
+// addWalk counts a walk on its start day: closed walks add their whole
+// duration; an open walk adds elapsed minutes up to now (capped at 16 h),
+// and a stale one (> 16 h) adds nothing to totals, like a stale sleep.
+func addWalk(day *DayStats, w Walk, started, now time.Time, loc *time.Location, strings map[string]string) error {
+	open := w.EndedAt == ""
+	elapsed := now.Sub(started)
+	stale := open && elapsed > staleWalkWindow
+
+	ws := &day.Walks
+	if ws.LastAt == "" { // entries arrive newest first: the first is the latest
+		ws.LastAt = FormatBrowser(started, loc)
+	}
+	var minutes int
+	var ended time.Time
+	switch {
+	case open:
+		minutes = int(min(max(elapsed, 0), staleWalkWindow) / time.Minute)
+	default:
+		parsed, err := ParseCardTime(w.EndedAt, loc)
+		if err != nil {
+			return err
+		}
+		ended = parsed
+		minutes = max(0, int(ended.Sub(started)/time.Minute))
+	}
+
+	if !stale {
+		ws.Count++
+		ws.TotalMinutes += minutes
+		if open && ws.Open == nil {
+			ws.Open = &OpenWalk{
+				StartedAt:      FormatBrowser(started, loc),
+				ElapsedMinutes: int(min(max(elapsed, 0), staleWalkWindow) / time.Minute),
+			}
+		}
+	}
+
+	entry := DayEntry{
+		Kind: "walk", ID: w.WalkID,
+		StartedAt:  FormatBrowser(started, loc),
+		Summary:    walkSummary(open, minutes, strings),
+		LoggedBy:   w.LoggedBy,
+		Unfinished: open,
+	}
+	if !open {
+		entry.EndedAt = FormatBrowser(ended, loc)
+	}
+	day.Entries = append(day.Entries, entry)
+	return nil
+}
+
 // overlapMinutes is whole minutes of [start, end) inside [from, to) — the
 // providers' closedSleep.minutesIn.
 func overlapMinutes(start, end, from, to time.Time) int {
@@ -454,6 +535,14 @@ func diaperSummary(d Diaper, catalog map[string]string) string {
 	return summary
 }
 
+func walkSummary(open bool, minutes int, catalog map[string]string) string {
+	head := tr(catalog, "kind.walk")
+	if open {
+		return joinSummary(head, []string{tr(catalog, "entry.unfinished")})
+	}
+	return joinSummary(head, []string{formatMinutes(minutes, catalog)})
+}
+
 func sleepSummary(s Sleep, open bool, minutes int, catalog map[string]string) string {
 	summary := tr(catalog, "sleep.type."+s.Type)
 	if open {
@@ -509,12 +598,16 @@ func FetchDays(ctx context.Context, card CardClient, userID string, child config
 	if err != nil {
 		return Days{}, err
 	}
-
-	days, err := ComputeDays(feedings, diapers, sleeps, now, anchor, loc, catalog)
+	walks, walksTruncated, err := ListWalks(ctx, card, userID, child.ID, day(-1), day(0), daysListLimit)
 	if err != nil {
 		return Days{}, err
 	}
-	if feedingsTruncated || diapersTruncated || sleepsTruncated {
+
+	days, err := ComputeDays(feedings, diapers, sleeps, walks, now, anchor, loc, catalog)
+	if err != nil {
+		return Days{}, err
+	}
+	if feedingsTruncated || diapersTruncated || sleepsTruncated || walksTruncated {
 		days.Today.Incomplete = true
 		days.Yesterday.Incomplete = true
 	}

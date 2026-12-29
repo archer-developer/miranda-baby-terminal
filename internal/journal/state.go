@@ -16,6 +16,10 @@ const openFeedingWindow = 4 * time.Hour
 // reported as staleSleep and never offered for one-tap finish.
 const staleSleepWindow = 16 * time.Hour
 
+// staleWalkWindow matches the card's longest accepted walk (16 h): an open
+// walk older than this cannot be finished without an explicit end time.
+const staleWalkWindow = 16 * time.Hour
+
 // stateListLimit is the card's maximum page; the state windows are short
 // enough that 200 entries cover them in practice.
 const stateListLimit = 200
@@ -31,12 +35,15 @@ type State struct {
 	LastFeeding       *FeedingView `json:"lastFeeding,omitempty"`
 	LastDiaper        *DiaperView  `json:"lastDiaper,omitempty"`
 	LastSleepEnd      string       `json:"lastSleepEnd,omitempty"`
+	OpenWalk          *WalkView    `json:"openWalk,omitempty"`
+	StaleWalk         *WalkView    `json:"staleWalk,omitempty"`
+	LastWalkEnd       string       `json:"lastWalkEnd,omitempty"`
 }
 
 // ComputeState derives the state from card entries (newest first) and the
 // current time in the child's zone. Pure: the cross-device flow (a feeding
 // started by voice appears here) is just a fresh fetch + this function.
-func ComputeState(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now time.Time, loc *time.Location) (State, error) {
+func ComputeState(feedings []Feeding, diapers []Diaper, sleeps []Sleep, walks []Walk, now time.Time, loc *time.Location) (State, error) {
 	state := State{ServerTime: FormatBrowser(now, loc)}
 
 	var open []Feeding
@@ -108,6 +115,38 @@ func ComputeState(feedings []Feeding, diapers []Diaper, sleeps []Sleep, now time
 		break
 	}
 
+	for _, w := range walks {
+		if w.EndedAt != "" {
+			continue // a closed walk is never open — skip it, keep scanning
+		}
+		started, err := ParseCardTime(w.StartedAt, loc)
+		if err != nil {
+			return State{}, err
+		}
+		view, err := w.View(loc)
+		if err != nil {
+			return State{}, err
+		}
+		if now.Sub(started) > staleWalkWindow {
+			state.StaleWalk = &view
+		} else {
+			state.OpenWalk = &view
+		}
+		break // the card guarantees at most one open walk
+	}
+
+	for _, w := range walks {
+		if w.EndedAt == "" {
+			continue
+		}
+		ended, err := ParseCardTime(w.EndedAt, loc)
+		if err != nil {
+			return State{}, err
+		}
+		state.LastWalkEnd = FormatBrowser(ended, loc)
+		break
+	}
+
 	return state, nil
 }
 
@@ -131,9 +170,10 @@ func isOpenFeeding(f Feeding, now time.Time, loc *time.Location) bool {
 	return elapsed >= 0 && elapsed <= openFeedingWindow
 }
 
-// FetchState pulls the three windows the state needs and computes it.
+// FetchState pulls the windows the state needs and computes it.
 // Windows are child-local calendar days: feedings/diapers yesterday..today,
-// sleeps today-2..today (an open sleep may have started two nights ago).
+// sleeps and walks today-2..today (an open sleep or stale walk may have
+// started two nights ago).
 func FetchState(ctx context.Context, card CardClient, userID string, child config.ChildConfig, now time.Time) (State, error) {
 	loc, err := time.LoadLocation(child.Timezone)
 	if err != nil {
@@ -154,6 +194,10 @@ func FetchState(ctx context.Context, card CardClient, userID string, child confi
 	if err != nil {
 		return State{}, err
 	}
+	walks, _, err := ListWalks(ctx, card, userID, child.ID, day(-2), day(0), stateListLimit)
+	if err != nil {
+		return State{}, err
+	}
 
-	return ComputeState(feedings, diapers, sleeps, now, loc)
+	return ComputeState(feedings, diapers, sleeps, walks, now, loc)
 }

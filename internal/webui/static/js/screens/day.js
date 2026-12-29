@@ -1,5 +1,5 @@
 // Day screen (P4, §7.3): "Сегодня" and "Вчера" as visually separate blocks,
-// each with summary cards (Еда / Сон / Подгузники), a 24-hour strip (bars
+// each with summary cards (Еда / Сон / Прогулка / Подгузники), a 24-hour strip (bars
 // for processes: sleep and timed feedings; dots for facts: instant
 // feedings and diapers; now-line today) and the chronological
 // entry list. Tapping an entry opens a detail sheet with "Удалить" and, for
@@ -16,13 +16,14 @@ import { confirmDialog } from "../dialog.js";
 import { t, fmtTime, fmtDateTime, fmtMinutes, fmtDate } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
 
-const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴" };
+const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴", walk: "🚶" };
 // Event colors come only from the --color-feed/sleep/diaper tokens
 // (input.css); the classes below must stay literal for Tailwind's scanner.
 const KIND_CHIP = {
   feeding: "bg-(--color-feed)/15",
   diaper: "bg-(--color-diaper)/15",
   sleep: "bg-(--color-sleep)/15",
+  walk: "bg-(--color-accent)/15",
 };
 const TIMED_TYPES = new Set(["breast", "expressed_milk", "formula"]);
 
@@ -139,9 +140,10 @@ function dayBlock(day, isToday, otherDay, isNewer, custom) {
         ${custom ? "" : `<span class="text-xs text-(--color-text-faint)">${esc(day.date)}</span>`}
       </div>
       ${day.incomplete ? `<div class="mb-2 rounded-lg bg-(--color-warning-bg)/10 px-3 py-1.5 text-xs font-medium text-(--color-warning-text)">${t("day_incomplete")}</div>` : ""}
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-2 gap-2">
         ${foodCard(day)}
         ${sleepCard(day)}
+        ${walkCard(day)}
         ${diaperCard(day)}
       </div>
       ${strip(day, isToday, otherDay, isNewer)}
@@ -180,6 +182,14 @@ function sleepCard(day) {
   if (s.open) lines.push(`<p class="font-medium text-(--color-sleep-text)">${t("day_sleep_open", fmtMinutes(s.open.elapsedMinutes))}</p>`);
   lines.push(`<p>${t("day_awake", fmtMinutes(day.awakeMinutes))}</p>`);
   return card(t("day_sleep"), fmtMinutes(s.totalMinutes), lines.join(""));
+}
+
+function walkCard(day) {
+  const w = day.walks;
+  const lines = [];
+  if (w.count > 0) lines.push(`<p>${t("day_walk_count", w.count)}</p>`);
+  if (w.open) lines.push(`<p class="font-medium text-(--color-accent-emphasis)">${t("day_walk_open", fmtMinutes(w.open.elapsedMinutes))}</p>`);
+  return card(t("day_walk"), fmtMinutes(w.totalMinutes), lines.join(""));
 }
 
 function diaperCard(day) {

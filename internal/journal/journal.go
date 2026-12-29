@@ -80,6 +80,19 @@ type Sleep struct {
 	Finished        bool   `json:"finished,omitempty"`
 }
 
+// Walk is one card walk entry (card journal_walk): a start and optional end,
+// no extra fields.
+type Walk struct {
+	WalkID          string `json:"walkId"`
+	StartedAt       string `json:"startedAt"`
+	EndedAt         string `json:"endedAt,omitempty"`
+	DurationMinutes *int   `json:"durationMinutes,omitempty"`
+	Open            bool   `json:"open,omitempty"`
+	LoggedBy        string `json:"loggedBy,omitempty"`
+	Duplicate       bool   `json:"duplicate,omitempty"`
+	Finished        bool   `json:"finished,omitempty"`
+}
+
 // ParseCardTime parses a card timestamp (subject-local minute precision, or
 // RFC 3339) in the child's location.
 func ParseCardTime(s string, loc *time.Location) (time.Time, error) {
@@ -199,6 +212,36 @@ func (s Sleep) View(loc *time.Location) (SleepView, error) {
 	return view, nil
 }
 
+// WalkView is a walk for the browser.
+type WalkView struct {
+	WalkID          string `json:"walkId"`
+	StartedAt       string `json:"startedAt"`
+	EndedAt         string `json:"endedAt,omitempty"`
+	DurationMinutes *int   `json:"durationMinutes,omitempty"`
+	Open            bool   `json:"open,omitempty"`
+	LoggedBy        string `json:"loggedBy,omitempty"`
+}
+
+// View converts a card walk to its browser form.
+func (w Walk) View(loc *time.Location) (WalkView, error) {
+	started, err := ParseCardTime(w.StartedAt, loc)
+	if err != nil {
+		return WalkView{}, err
+	}
+	view := WalkView{
+		WalkID: w.WalkID, StartedAt: FormatBrowser(started, loc),
+		DurationMinutes: w.DurationMinutes, Open: w.Open, LoggedBy: w.LoggedBy,
+	}
+	if w.EndedAt != "" {
+		ended, err := ParseCardTime(w.EndedAt, loc)
+		if err != nil {
+			return WalkView{}, err
+		}
+		view.EndedAt = FormatBrowser(ended, loc)
+	}
+	return view, nil
+}
+
 // --- card tool wrappers ---
 
 type listFeedingsOutput struct {
@@ -226,6 +269,15 @@ type logDiapersOutput struct {
 
 type logSleepsOutput struct {
 	Entries []Sleep `json:"entries"`
+}
+
+type listWalksOutput struct {
+	Entries   []Walk `json:"entries"`
+	Truncated bool   `json:"truncated"`
+}
+
+type logWalksOutput struct {
+	Entries []Walk `json:"entries"`
 }
 
 type deleteOutput struct {
@@ -328,7 +380,42 @@ func FinishSleep(ctx context.Context, card CardClient, userID, subjectID string,
 	return out, err
 }
 
-// DeleteEntry removes one journal entry; kind is feeding|diaper|sleep.
+// ListWalks fetches walks whose START falls in the window, newest first.
+func ListWalks(ctx context.Context, card CardClient, userID, subjectID, from, to string, limit int) ([]Walk, bool, error) {
+	var out listWalksOutput
+	err := card.Call(ctx, "medical.list_walks", map[string]any{
+		"userId": userID, "subjectId": subjectID, "from": from, "to": to, "limit": limit,
+	}, &out)
+	return out.Entries, out.Truncated, err
+}
+
+// LogWalk records one walk (open when the entry has no endedAt).
+func LogWalk(ctx context.Context, card CardClient, userID, subjectID string, entry map[string]any) (Walk, error) {
+	var out logWalksOutput
+	err := card.Call(ctx, "medical.log_walk", map[string]any{
+		"userId": userID, "subjectId": subjectID, "entries": []any{entry},
+	}, &out)
+	if err != nil {
+		return Walk{}, err
+	}
+	if len(out.Entries) != 1 {
+		return Walk{}, fmt.Errorf("journal: log_walk returned %d entries, want 1", len(out.Entries))
+	}
+	return out.Entries[0], nil
+}
+
+// FinishWalk closes the child's single open walk; it takes no id.
+func FinishWalk(ctx context.Context, card CardClient, userID, subjectID string, patch map[string]any) (Walk, error) {
+	args := map[string]any{"userId": userID, "subjectId": subjectID}
+	for k, v := range patch {
+		args[k] = v
+	}
+	var out Walk
+	err := card.Call(ctx, "medical.finish_walk", args, &out)
+	return out, err
+}
+
+// DeleteEntry removes one journal entry; kind is feeding|diaper|sleep|walk.
 func DeleteEntry(ctx context.Context, card CardClient, userID, kind, id string) (bool, error) {
 	var tool, idField string
 	switch kind {
@@ -338,6 +425,8 @@ func DeleteEntry(ctx context.Context, card CardClient, userID, kind, id string) 
 		tool, idField = "medical.delete_diaper", "diaperId"
 	case "sleep":
 		tool, idField = "medical.delete_sleep", "sleepId"
+	case "walk":
+		tool, idField = "medical.delete_walk", "walkId"
 	default:
 		return false, fmt.Errorf("journal: unknown entry kind %q", kind)
 	}

@@ -226,3 +226,61 @@ func TestClientLog_CapAndNoContent(t *testing.T) {
 	rec = doJSON(t, env.handler, http.MethodPost, "/api/client-log", many, authCookie())
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+func TestWalk_StartFinishDelete(t *testing.T) {
+	env := newTestEnv(t, kidChildren())
+
+	rec := doJSON(t, env.handler, http.MethodPost, "/api/walks/start?child=kid", `{}`, authCookie())
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"walkId":"walk-new"`)
+	assert.Contains(t, rec.Body.String(), `"open":true`)
+
+	calls := env.card.callsFor("medical.log_walk")
+	require.Len(t, calls, 1)
+	entries := calls[0].args["entries"].([]any)
+	entry := entries[0].(map[string]any)
+	assert.NotContains(t, entry, "endedAt", "a walk start is open until finish")
+
+	rec = doJSON(t, env.handler, http.MethodPost, "/api/walks/finish?child=kid", `{}`, authCookie())
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"walkId":"walk-open"`)
+
+	rec = doJSON(t, env.handler, http.MethodDelete, "/api/entries/walk/walk-open?child=kid", "", authCookie())
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"deleted":true`)
+	assert.Len(t, env.card.callsFor("medical.delete_walk"), 1)
+}
+
+func TestWalk_StartConflictMapsTo409(t *testing.T) {
+	env := newTestEnv(t, kidChildren())
+	env.card.errCode["medical.log_walk"] = "INVALID_WALK"
+
+	rec := doJSON(t, env.handler, http.MethodPost, "/api/walks/start?child=kid", `{}`, authCookie())
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "STATE_CONFLICT", errorCode(t, rec))
+	assert.Contains(t, rec.Body.String(), `"cause":"INVALID_WALK"`)
+}
+
+func TestState_OpenWalkAndStaleWalk(t *testing.T) {
+	env := newTestEnv(t, kidChildren())
+	loc, err := time.LoadLocation("Europe/Minsk")
+	require.NoError(t, err)
+	now := time.Now().In(loc)
+	env.card.lists["medical.list_walks"] = []any{
+		map[string]any{"walkId": "w-open", "open": true,
+			"startedAt": now.Add(-20 * time.Minute).Format("2006-01-02 15:04")},
+	}
+	rec := doJSON(t, env.handler, http.MethodGet, "/api/state?child=kid", "", authCookie())
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"openWalk"`)
+	assert.Contains(t, rec.Body.String(), `"w-open"`)
+
+	env.card.lists["medical.list_walks"] = []any{
+		map[string]any{"walkId": "w-stale", "open": true,
+			"startedAt": now.Add(-17 * time.Hour).Format("2006-01-02 15:04")},
+	}
+	rec = doJSON(t, env.handler, http.MethodGet, "/api/state?child=kid", "", authCookie())
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"staleWalk"`)
+	assert.NotContains(t, rec.Body.String(), `"openWalk"`)
+}

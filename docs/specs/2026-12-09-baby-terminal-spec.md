@@ -7,7 +7,7 @@
 > - the medical-card changes in §4.2 — shipped; `miranda-medical-card/docs/adr/014-finish-feeding-and-per-token-allowlist.md` (sibling repo)
 >
 > **Tier:** Full
-> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place. Rev 4 (2026-12-13) adds live journal updates: `/ws/state` (§3.2), the push refresh trigger (§5.7) and S-75–S-77, fed by the card's SSE stream (card ADR 015). Rev 5 (2026-12-17) adds Web Push (§5.11, S-79–S-88): a notification when anyone starts/finishes a feeding or sleep or logs a diaper change, from the same card signal as `/ws/state`; this reverses the earlier "no push" decision (C1, §7.7, §11) and carves a storage exception out of C3 for push subscriptions (§4.1). Rev 6 (2026-12-19) adds the baby photo album (§5.12, S-89–S-96; PRD `../prd/2026-12-19-photo-album.md`): a fourth tab, `/api/photos` routes, a second storage exception to C3 (photos have no home in the card).
+> **Status:** draft rev 3. Rev 2 folded in the spec review swarm and the decisions of 2026-12-09. Rev 3 (2026-12-10) aligns the `miranda-auth` parts (§3.2 login routes, §3.3, S-2, S-72–S-74) with the final contract in the extraction plan §4.2 (rev 3) and Plan A; the superseded text is marked in place. Rev 4 (2026-12-13) adds live journal updates: `/ws/state` (§3.2), the push refresh trigger (§5.7) and S-75–S-77, fed by the card's SSE stream (card ADR 015). Rev 5 (2026-12-17) adds Web Push (§5.11, S-79–S-88): a notification when anyone starts/finishes a feeding or sleep or logs a diaper change, from the same card signal as `/ws/state`; this reverses the earlier "no push" decision (C1, §7.7, §11) and carves a storage exception out of C3 for push subscriptions (§4.1). Rev 6 (2026-12-19) adds the baby photo album (§5.12, S-89–S-96; PRD `../prd/2026-12-19-photo-album.md`): a fourth tab, `/api/photos` routes, a second storage exception to C3 (photos have no home in the card). Rev 7 (2026-12-29) adds the walk journal (§5.3, S-99–S-106; PRD `../prd/2026-12-29-walk.md`): main-screen start/finish with timer, `/api/walks/*` routes, the card's `log_walk`/`finish_walk`/`list_walks`/`delete_walk` tools (card ADR 016), Day entries and card, push and undo.
 
 The PRD has no outcome IDs. This spec labels the PRD's items as follows and traces acceptance items to these labels:
 
@@ -92,7 +92,7 @@ Browser PWA  ──HTTPS, cookie──▶  baby-terminal backend (Go)  ──HTT
 |---|---|
 | Medical card returns `USER_NOT_FOUND` | `403 NO_ACCESS`. The card uses this for "unknown caller", "no read" and "no write" alike (§5.1). |
 | Medical card returns another `INVALID_*` code | `422` with the same code |
-| `INVALID_*` on a state-changing route (`/api/feedings*`, `/api/sleeps/*`) | `409 STATE_CONFLICT` instead, with the card's code in `details.cause` (§5.5) |
+| `INVALID_*` on a state-changing route (`/api/feedings*`, `/api/sleeps/*`, `/api/walks/*`) | `409 STATE_CONFLICT` instead, with the card's code in `details.cause` (§5.5) |
 | Medical card unreachable or timing out (10 s) | `502 UPSTREAM_UNAVAILABLE` |
 | `miranda-auth` unreachable during introspection | `502 AUTH_UNAVAILABLE`. **Not** a 401, and the cookie is kept. |
 | `miranda-auth` `INVALID_CREDENTIALS` on password login | `401 INVALID_CREDENTIALS` |
@@ -116,15 +116,17 @@ Browser PWA  ──HTTPS, cookie──▶  baby-terminal backend (Go)  ──HTT
 | `PUT /api/push/subscription` | session cookie + `X-Device-Id` | Body `{endpoint, keys:{p256dh,auth}, lang}`; registers/refreshes this device for the session user. `204`; `400` for a non-https/IP/localhost endpoint, missing keys or device id. Mounted only when push is enabled. |
 | `DELETE /api/push/subscription` | session cookie | Body `{endpoint}`; removes the session user's registration. `204`. |
 | `GET /ws/state` | session cookie (same gate as `/api/*`) | WebSocket of thin journal-change signals: `{type:"changed", kind, action, child, entryId}` or `{type:"resync"}`. Fed by the card's `GET /events` SSE stream (card ADR 015) via the BFF; a change reaches a connection only if its session can see that child. No replay — the client refetches on every (re)connect. |
-| `GET /api/state` | n/a | `{serverTime, openFeeding?, openSleep?, staleSleep?, lastFeeding?, lastDiaper?, lastSleepEnd?}` (§5.2–5.3) |
+| `GET /api/state` | n/a | `{serverTime, openFeeding?, openSleep?, staleSleep?, lastFeeding?, lastDiaper?, lastSleepEnd?, openWalk?, staleWalk?, lastWalkEnd?}` (§5.2–5.3) |
 | `POST /api/feedings/start` | `{type: breast\|expressed_milk\|formula, breastSide?, offeredMl?, formulaName?, startedAt?}` | `{feeding}` |
 | `POST /api/feedings/finish` | `{feedingId, endedAt?, breastSide?, leftMinutes?, rightMinutes?, eatenMl?, offeredMl?, formulaName?, note?}` | `{feeding}` |
 | `POST /api/feedings` | a full `FeedingEntryInput` (instant log: water, solids, a past bottle) | `{feeding}` |
 | `POST /api/diapers` | `{type, changedAt?, stoolColor?, stoolConsistency?, note?}` | `{diaper}` |
 | `POST /api/sleeps/start` | `{type?: nap\|night\|auto (default auto), place?, startedAt?}` | `{sleep}` |
 | `POST /api/sleeps/finish` | `{endedAt?, wakeups?}` | `{sleep}` |
+| `POST /api/walks/start` | `{startedAt?}` | `{walk}` |
+| `POST /api/walks/finish` | `{endedAt?}` | `{walk}` |
 | `GET /api/days` | `?date=YYYY-MM-DD` optional (the newer day of the pair; default today; future → 400) | `{today: DayStats, yesterday: DayStats, generatedAt}` (§5.4) |
-| `DELETE /api/entries/{kind}/{id}` | kind ∈ `feeding\|diaper\|sleep` | `{deleted}` |
+| `DELETE /api/entries/{kind}/{id}` | kind ∈ `feeding\|diaper\|sleep\|walk` | `{deleted}` |
 | `GET /api/medcard` | n/a | `{profile, plannedActions, vitalSigns, errors?, generatedAt}` |
 | `POST /api/client-log` | `{events:[{ts, screen, action, child?, details?}]}` (≤50 per call; more → 400) | `204` |
 
@@ -155,6 +157,7 @@ The display name for the UI is `user.full_name`, falling back to `user.username`
 - `medical.log_feeding`, `medical.finish_feeding` (new, §4.2), `medical.list_feedings`, `medical.delete_feeding`
 - `medical.log_diaper`, `medical.list_diapers`, `medical.delete_diaper`
 - `medical.log_sleep`, `medical.finish_sleep`, `medical.list_sleeps`, `medical.delete_sleep`
+- `medical.log_walk`, `medical.finish_walk`, `medical.list_walks`, `medical.delete_walk` (rev 7)
 - `medical.profile`, `medical.planned_actions`, `medical.list_vital_signs`
 
 The terminal enforces this list client-side (S-17), and the card enforces the same list server-side through the terminal token's `allowed_tools` (§4.3).
@@ -236,6 +239,8 @@ There is no schema change: `journal_feeding.ended_at` is already nullable. A fee
 - **Open sleep:** a `list_sleeps` entry (window `today-2..today`) with `open: true`.
   - If its elapsed time is over 16 h, it is reported as `staleSleep` instead of `openSleep` (§5.3).
   - An open sleep older than the window is detected through the card's "another sleep is already open" error (§5.3).
+- **Open walk:** a `list_walks` entry (window `today-2..today`) with `open: true`.
+  - If its elapsed time is over 16 h, it is reported as `staleWalk` instead of `openWalk` (§5.3).
 
 ## 5. Business Logic & Rules
 
@@ -312,6 +317,12 @@ There is no schema change: `journal_feeding.ended_at` is already nullable. A fee
 - A tap opens a sheet with "Когда проснулся?" (a required time picker within start + 16 h) and "Удалить этот сон".
 - Such a sleep is never offered for one-tap finish.
 
+**Walk** ("Начать прогулку" / "Закончить прогулку"):
+- No extra options: "Начать прогулку" calls `log_walk` with no `endedAt` (no fields); the button turns active with a timer.
+- "Закончить прогулку" calls `finish_walk` with no id (one tap, no options). Undo deletes the closed walk and re-creates it at its original start and end.
+- **Stale walk** (elapsed > 16 h, `staleWalk`): the button reads "Незакрытая прогулка с {time}"; a tap opens a sheet with "Когда вернулись с прогулки?" (required time within start + 16 h) and "Удалить эту прогулку". As with sleep, an "already open" conflict with no open walk in state opens the same sheet.
+- Walks appear in the Day list ("Прогулка · 45 мин" / "Прогулка · без окончания") and can be deleted there; the Day summary has a Walk card.
+
 **Sleep older than the fetch window.** If "Заснул" returns `STATE_CONFLICT` with the card's "already open" cause and `/api/state` shows no open sleep, the UI opens the same sheet. In this case it calls `finish_sleep` with the chosen `endedAt`; no id is needed.
 
 **Time correction.** Every log, start and finish sheet has "Изменить время":
@@ -332,6 +343,7 @@ The backend computes these deterministically in Go, porting the rules of `mirand
 **Fetches** (relative to the newer day of the pair):
 - `list_feedings` and `list_diapers` with `newer-1..newer`;
 - `list_sleeps` with `newer-2..newer`;
+- `list_walks` with `newer-1..newer`;
 - `limit=200` each;
 - `truncated` sets `incomplete=true`.
 
@@ -430,8 +442,9 @@ When `baby-terminal-undo` is on, every successful write shows a toast for 10 s, 
 
 | Action | Revert |
 |---|---|
-| Diaper log, instant feeding, feeding start, sleep start | `DELETE /api/entries/{kind}/{id}` for the entry just created |
+| Diaper log, instant feeding, feeding start, sleep start, walk start | `DELETE /api/entries/{kind}/{id}` for the entry just created |
 | Feeding finish, sleep finish | Delete the closed entry, then re-create it open with its original start fields (`log_feeding` without `endedAt` and amounts / `log_sleep` without `endedAt`). The entry gets a new id, and `loggedBy` becomes the current user. If the re-create fails (e.g. another sleep was opened meanwhile), the closed entry is re-logged as it was and the UI shows an error. |
+| Walk finish (rev 7) | Delete the closed walk, then re-create it at its original start and finish it at its original end (`log_walk` with `startedAt`, then `finish_walk` with `endedAt`). The entry gets a new id; if the re-create fails the state refetch shows the truth. |
 
 **Rules:**
 - Only the latest action can be undone; a new action replaces the toast.
@@ -447,11 +460,11 @@ When `baby-terminal-undo` is on, every successful write shows a toast for 10 s, 
 
 ### 5.11 Push notifications (rev 5)
 
-A Web Push notification tells the family when someone **starts or finishes a feeding or a sleep, or logs a diaper change**, whatever wrote the entry — the PWA, Miranda by voice, or the card itself. It rides the same card `journal_changed` signal as `/ws/state`, so no write path is special.
+A Web Push notification tells the family when someone **starts or finishes a feeding, sleep or walk (walk: rev 7), or logs a diaper change**, whatever wrote the entry — the PWA, Miranda by voice, or the card itself. It rides the same card `journal_changed` signal as `/ws/state`, so no write path is special.
 
-- **Classification.** The signal says only `created`/`updated`/`deleted`. For `created`/`updated` the BFF reads the child's state as the signal's `loggedBy` user and decides: a feeding/sleep whose id is the open entry and was `created` → *started*; one that is no longer open → *finished* (a back-filled or instant entry counts as finished); an `updated` entry that is still open is an edit and is not announced; diaper `created` → *diaper changed*; diaper `updated` and every `deleted` are not announced.
+- **Classification.** The signal says only `created`/`updated`/`deleted`. For `created`/`updated` the BFF reads the child's state as the signal's `loggedBy` user and decides: a feeding/sleep/walk whose id is the open entry and was `created` → *started*; one that is no longer open → *finished* (a back-filled or instant entry counts as finished); an `updated` entry that is still open is an edit and is not announced; diaper `created` → *diaper changed*; diaper `updated` and every `deleted` are not announced.
 - **Who gets it.** Every registered device whose user can read that child (the §5.1 access probe, evaluated per signal and failing closed) **except the device that made the write**: write routes note `X-Device-Id` for ≤15 s per (child, journal, user), and the notifier skips that device. Another device of the same user is still notified. Writes with no device id (Miranda by voice) notify everyone.
-- **Text.** Localised on the server per subscription language (`push_*` keys, en/be/ru): title is the child's display name, body e.g. "Feeding started", "Woke up", "Diaper changed". The tag `<child>:<kind>` collapses a start and its finish into one tray entry.
+- **Text.** Localised on the server per subscription language (`push_*` keys, en/be/ru): title is the child's display name, body e.g. "Feeding started", "Woke up", "Walk started", "Diaper changed". The tag `<child>:<kind>` collapses a start and its finish into one tray entry.
 - **Enrolment.** Settings → Notifications toggle (per device). Turning it on asks the browser permission, subscribes with the VAPID public key from `GET /api/push/config` and registers via `PUT /api/push/subscription`; turning it off or logging out deletes the registration. The page re-registers an enabled device on every open and on a language change. iPhone needs the PWA installed to the Home Screen.
 - **Subscription hygiene.** An endpoint must be `https` on a DNS name (no IP literal, no localhost). A push service answering 404/410 deletes the row. A user can remove only their own rows.
 - **Failure.** A failed send is logged and dropped — no retry; a missed push is recovered by the app's normal refetch on open.
@@ -501,9 +514,9 @@ A fourth tab, "Baby album" (`#/album`), shows the child's photos as square thumb
 
 ### 7.2 Main screen
 
-- Three full-width buttons, each at least 96 px high: Feeding, Diaper, Sleep. Each shows a secondary line, e.g. "последнее: 14:20 (2 ч 05 мин назад)".
-- An open feeding or sleep turns its button into the active state: "Окончить кормление (левая)" / "Проснулся", a large timer and its accent color.
-- Both can be active at once. The layout fits two active buttons, the diaper button, the header and the tab bar on a 360×640 viewport without scrolling.
+- Four full-width buttons, each at least 96 px high: Feeding, Diaper, Sleep, Walk. Each shows a secondary line, e.g. "последнее: 14:20 (2 ч 05 мин назад)".
+- An open feeding, sleep or walk turns its button into the active state: "Окончить кормление (левая)" / "Проснулся" / "Закончить прогулку", a large timer and its accent color (walk uses the accent token).
+- Several can be active at once. The layout fits the buttons, the header and the tab bar without horizontal scrolling.
 - `extraOpenFeedings > 0` shows a small "+n незавершённых" link to the Day list.
 
 ### 7.3 Day screen
@@ -511,7 +524,7 @@ A fourth tab, "Baby album" (`#/album`), shows the child's photos as square thumb
 A date picker above the blocks (§5.4): a native date input (max = the child's today) selects the newer day of the pair; a "Сегодня" button appears while a custom date is selected and resets to the default. With a custom date the block headers show the localized dates instead of "Сегодня"/"Вчера".
 
 Two visually separate blocks, "Сегодня" (top) and "Вчера" (below, with a muted header) by default (P4). Each block has:
-- summary cards for Еда, Сон and Подгузники;
+- summary cards for Еда, Сон, Прогулка and Подгузники;
 - a 24-hour strip chart (sleep bars, feeding dots, diaper ticks, and a now-line today);
 - an entry list. Tapping an entry opens a detail sheet with "Удалить" and, for an unfinished feeding, "Указать окончание". There are no swipe or long-press gestures.
 
@@ -775,7 +788,7 @@ server {
 
 ### UI
 - [ ] S-41 [UI] The bottom tab bar has Главный, День малыша, Медкарта with the active state, respects the safe-area inset, and content is never hidden under it (P3)
-- [ ] S-42 [UI] The main screen shows three large buttons; open feeding and open sleep each show an active button with a live timer, and both fit together on a 360×640 viewport (P2)
+- [ ] S-42 [UI] The main screen shows four large buttons (Feeding, Diaper, Sleep, Walk); open feeding, open sleep and open walk each show an active button with a live timer, and they fit together on a 360×640 viewport (P2, rev 7)
 - [ ] S-43 [UI] Timers are correct after a reload and on a second device (state comes from the server, with clock skew corrected by `serverTime`) (P2, C3)
 - [ ] S-44 [UI] The type picker offers Грудь (Левая / Правая / Обе), Сцеженное молоко, Смесь, Вода, Прикорм (C2)
 - [ ] S-45 [UI] The finish sheet prefills breast minutes from elapsed time (split in half for Обе), requires `eatenMl` for bottle/formula, blocks invalid values, and forces an end time when elapsed exceeds 4 h (P2, C2)
@@ -784,7 +797,7 @@ server {
 - [ ] S-48 [UI] A timeout or 502 on a write refetches state before re-enabling the button, with no automatic retry (P2)
 - [ ] S-49 [UI] With one visible child, Settings shows no choice; with several, Settings lists them, the choice persists in `baby-terminal-child`, switching closes sheets and discards responses for the previous child, and the header name opens Settings (P2, P4, P5)
 - [ ] S-50 [UI] The first `403 NO_ACCESS` on a write puts the child into read-only mode (writes disabled, "Только просмотр"); having no visible children shows the no-access screen with logout (P1)
-- [ ] S-51 [UI] The Day screen shows "Сегодня" and "Вчера" as separate blocks with summary cards, a 24-hour strip and an entry list; an entry tap opens a detail sheet with delete and "Указать окончание" (P4)
+- [ ] S-51 [UI] The Day screen shows "Сегодня" and "Вчера" as separate blocks with summary cards (Еда, Сон, Прогулка, Подгузники), a 24-hour strip and an entry list; an entry tap opens a detail sheet with delete and "Указать окончание" (P4, rev 7)
 - [ ] S-52 [UI] The Med card screen shows the §5.6 sections, with overdue items highlighted and "Пока нет данных" when a section is empty (P5)
 - [ ] S-53 [UI] Refetch on screen open, `visibilitychange` (debounced, not on `/login`), the refresh button, after writes and at midnight; identical requests are coalesced and superseded ones aborted; open sheets are never reset (C6)
 - [ ] S-54 [UI] A global progress bar shows while any request is in flight; the pressed button is disabled with a spinner; data already in the store stays visible, dimmed, instead of a skeleton (C7)
@@ -805,7 +818,7 @@ server {
 - [ ] S-76 [API] `/ws/state` requires a valid session cookie (401 otherwise) and delivers a `changed` signal only for children visible to that session; a card-stream disconnect broadcasts `resync` (rev 4) (P1)
 - [ ] S-77 [UI] With the live channel down (card or BFF unreachable), the app degrades to the manual §5.7 triggers: the upstream banner shows and the refresh button still works; the WS reconnects with capped backoff (rev 4) (P1)
 - [ ] S-78 [UI] The header shows the live-connection indicator (design-system StatusPill, like Miranda's nav dot): `color-success-dot` when the `/ws/state` socket is live, faint pulsing dot while (re)connecting; label in en/be/ru on wide screens, dot-only with localized `title`/`aria-label` on phones (rev 4) (P2)
-- [ ] S-79 [LOGIC] A started/finished feeding or sleep and a logged diaper produce one notification per eligible device, whether the write came from the PWA, Miranda by voice or the card; `updated` edits of an open entry, diaper updates and deletes produce none (rev 5, §5.11) (P1)
+- [ ] S-79 [LOGIC] A started/finished feeding, sleep or walk and a logged diaper produce one notification per eligible device, whether the write came from the PWA, Miranda by voice or the card; `updated` edits of an open entry, diaper updates and deletes produce none (rev 5, rev 7, §5.11) (P1)
 - [ ] S-80 [LOGIC] The device that made the write (matched by `X-Device-Id` within 15 s) is not notified; the same user's other devices and other parents are; a write without a device id notifies everyone (rev 5)
 - [ ] S-81 [API] A device is notified only if its user can read the child at the card; a failed access probe sends nothing (fail closed) (rev 5)
 - [ ] S-82 [API] `/api/push/config` and the subscription routes require a session; the subscription's user is the introspected session user, never the body; a user cannot delete another user's registration; endpoints that are not https on a DNS name are rejected with 400 (rev 5)
@@ -827,3 +840,14 @@ server {
 - [ ] S-96 [UI] Tapping a thumbnail opens the photo full screen with a ✕ close button (also Esc); leaving the tab or switching child closes it (rev 6)
 - [ ] S-97 [API] `DELETE /api/photos/{id}` needs a session, removes the row and both files, and is `404` for an unreadable child, another child's photo or a malformed id; the viewer confirms before deleting and closes afterwards (rev 6)
 - [ ] S-98 [UI] In the full-screen viewer, swiping left/right (or ←/→) pages to the next/previous photo with a slide, rubber-bands at the ends and shows "n / total"; deleting a photo there moves to its neighbour and closes the viewer after the last one (rev 6)
+
+
+### Walk (rev 7)
+- [ ] S-99 [API] `GET /api/state` includes `openWalk`, `staleWalk` and `lastWalkEnd`, fetched from `medical.list_walks` with the window `today-2..today`; an open walk older than 16 h is reported as `staleWalk` and never as `openWalk` (rev 7, §4.4, §5.3)
+- [ ] S-100 [API] `POST /api/walks/start` logs an open walk (no `endedAt`, optional `startedAt`) and `POST /api/walks/finish` closes the single open walk with no id (optional `endedAt`); both return `{walk}` in the child's timezone, send `X-Device-Id`-based origin hints, and map `INVALID_*` to `409 STATE_CONFLICT` with `details.cause` (rev 7)
+- [ ] S-101 [API] `DELETE /api/entries/walk/{id}` calls `medical.delete_walk` with `walkId` and requires a session, like the other entry kinds (rev 7)
+- [ ] S-102 [UI] The main screen has a fourth walk button: "Начать прогулку" logs a walk with one tap and no extra fields; while open the button is active with a live timer and reads "Закончить прогулку", which finishes it with one tap and no options (rev 7, §5.3)
+- [ ] S-103 [UI] A stale walk, or an "already open" `STATE_CONFLICT` with no open walk in state, opens a sheet requiring a return time within start + 16 h and offering "Удалить эту прогулку"; a stale walk is never offered for one-tap finish (rev 7, §5.3)
+- [ ] S-104 [UI] With undo on, undo of a walk start deletes the walk; undo of a walk finish deletes the closed walk and re-creates it with its original start and end; both refresh state and days (rev 7, §5.9)
+- [ ] S-105 [UI] The Day screen shows a Walk summary card (count, total minutes, open elapsed) and walk entries ("Прогулка · 45 мин" / "Прогулка · без окончания") in the chronological list, deletable from the detail sheet; strings exist in en/be/ru (rev 7, §7.3)
+- [ ] S-106 [LOGIC] A started/finished walk produces push notifications (`walk_started`/`walk_finished`, localized per subscription languages) and refreshes open screens over `/ws/state`; the card's allowlist for the terminal token includes `medical.log_walk`, `medical.finish_walk`, `medical.list_walks`, `medical.delete_walk` (rev 7, §3.4, §5.11)

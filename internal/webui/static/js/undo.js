@@ -97,6 +97,16 @@ export function revertFinishSleep(closed, startFields) {
   };
 }
 
+/** Finish-walk revert: delete the closed walk, re-open it at its original
+ *  start, then close it at its original end. */
+export function revertFinishWalk(closed) {
+  return async () => {
+    await api.del(`/api/entries/walk/${closed.walkId}`);
+    await api.post("/api/walks/start", { startedAt: closed.startedAt });
+    await api.post("/api/walks/finish", { endedAt: closed.endedAt });
+  };
+}
+
 function fullFeedingEntry(f) {
   const entry = { type: f.type, startedAt: f.startedAt };
   if (f.endedAt) entry.endedAt = f.endedAt;

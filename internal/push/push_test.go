@@ -72,6 +72,7 @@ func TestOrigins_ExpireAndScope(t *testing.T) {
 }
 
 func openSleep(id string) *journal.SleepView     { return &journal.SleepView{SleepID: id} }
+func openWalk(id string) *journal.WalkView       { return &journal.WalkView{WalkID: id} }
 func openFeeding(id string) *journal.FeedingView { return &journal.FeedingView{FeedingID: id} }
 
 func TestClassify(t *testing.T) {
@@ -91,6 +92,11 @@ func TestClassify(t *testing.T) {
 		{"feeding finished", cardstream.Message{Kind: "feeding", Action: "updated", EntryID: "f1"}, journal.State{}, phaseFeedingFinished},
 		{"instant bottle feeding", cardstream.Message{Kind: "feeding", Action: "created", EntryID: "f2"}, journal.State{}, phaseFeedingFinished},
 		{"delete", cardstream.Message{Kind: "feeding", Action: "deleted", EntryID: "f1"}, journal.State{}, ""},
+		{"walk started", cardstream.Message{Kind: "walk", Action: "created", EntryID: "w1"}, journal.State{OpenWalk: openWalk("w1")}, phaseWalkStarted},
+		{"walk finished", cardstream.Message{Kind: "walk", Action: "updated", EntryID: "w1"}, journal.State{}, phaseWalkFinished},
+		{"stale walk edited while open", cardstream.Message{Kind: "walk", Action: "updated", EntryID: "w1"}, journal.State{StaleWalk: openWalk("w1")}, ""},
+		{"stale walk finished", cardstream.Message{Kind: "walk", Action: "updated", EntryID: "w1"}, journal.State{}, phaseWalkFinished},
+		{"backfilled walk counts as finished", cardstream.Message{Kind: "walk", Action: "created", EntryID: "w2"}, journal.State{}, phaseWalkFinished},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

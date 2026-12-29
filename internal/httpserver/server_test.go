@@ -208,7 +208,7 @@ func (f *fakeCard) handler() http.Handler {
 		return structured(map[string]any{"entries": entries, "truncated": false})
 	}
 
-	for _, tool := range []string{"medical.list_feedings", "medical.list_diapers", "medical.list_sleeps"} {
+	for _, tool := range []string{"medical.list_feedings", "medical.list_diapers", "medical.list_sleeps", "medical.list_walks"} {
 		tool := tool
 		add(tool, func(args map[string]any) (*mcp.CallToolResult, error) { return listAnswer(tool, args) })
 	}
@@ -274,7 +274,31 @@ func (f *fakeCard) handler() http.Handler {
 			"sleepId": "s-open", "type": "nap", "startedAt": "2026-12-12 11:00", "endedAt": ended,
 		})
 	})
-	for _, tool := range []string{"medical.delete_feeding", "medical.delete_diaper", "medical.delete_sleep"} {
+	add("medical.log_walk", func(args map[string]any) (*mcp.CallToolResult, error) {
+		entries, _ := args["entries"].([]any)
+		entry, _ := entries[0].(map[string]any)
+		out := map[string]any{"walkId": "walk-new"}
+		for k, v := range entry {
+			out[k] = v
+		}
+		if out["startedAt"] == nil {
+			out["startedAt"] = "2026-12-12 12:00"
+		}
+		if out["endedAt"] == nil {
+			out["open"] = true
+		}
+		return structured(map[string]any{"entries": []any{out}})
+	})
+	add("medical.finish_walk", func(args map[string]any) (*mcp.CallToolResult, error) {
+		ended, _ := args["endedAt"].(string)
+		if ended == "" {
+			ended = "2026-12-12 12:30"
+		}
+		return structured(map[string]any{
+			"walkId": "walk-open", "startedAt": "2026-12-12 11:00", "endedAt": ended,
+		})
+	})
+	for _, tool := range []string{"medical.delete_feeding", "medical.delete_diaper", "medical.delete_sleep", "medical.delete_walk"} {
 		add(tool, func(map[string]any) (*mcp.CallToolResult, error) {
 			return structured(map[string]any{"deleted": true})
 		})

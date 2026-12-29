@@ -55,6 +55,8 @@ const (
 	phaseFeedingFinished = "feeding_finished"
 	phaseSleepStarted    = "sleep_started"
 	phaseSleepFinished   = "sleep_finished"
+	phaseWalkStarted     = "walk_started"
+	phaseWalkFinished    = "walk_finished"
 	phaseDiaperChanged   = "diaper_changed"
 )
 
@@ -120,6 +122,13 @@ func classify(msg cardstream.Message, st journal.State) (phase string, ok bool) 
 			}
 		}
 		return phaseSleepFinished, true
+	case "walk":
+		for _, open := range []*journal.WalkView{st.OpenWalk, st.StaleWalk} {
+			if open != nil && open.WalkID == msg.EntryID {
+				return startedOnly(phaseWalkStarted)
+			}
+		}
+		return phaseWalkFinished, true
 	}
 	return "", false
 }
@@ -138,7 +147,7 @@ type Payload struct {
 // retry storm against a push service is not.
 func (n *Notifier) Handle(ctx context.Context, msg cardstream.Message) {
 	switch msg.Kind {
-	case "feeding", "diaper", "sleep":
+	case "feeding", "diaper", "sleep", "walk":
 	default:
 		return
 	}
