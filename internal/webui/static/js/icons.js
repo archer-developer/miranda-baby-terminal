@@ -1,9 +1,7 @@
 // Shared inline-SVG icon set, Lucide-style 24x24 stroke icons (design-system
 // iconography): callers control size/color through the className passed in.
 // Only icons the terminal actually uses belong here. Action emojis on the
-// main buttons are spec §7.6's playful style, not part of the line set;
-// strollerEmoji is the one colour glyph kept here because Unicode has no
-// stroller emoji to match 🍼🧷😴.
+// main buttons are spec §7.6's playful style, not part of this set.
 
 const ICON_PATHS = {
   refresh:
@@ -34,24 +32,3 @@ export function icon(name, className = "h-4 w-4") {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}" aria-hidden="true">${paths}</svg>`;
 }
 
-// Flat, vivid pram in the same visual weight as a colour emoji: rose hood and
-// bassinet, slate frame, dark wheels. No Unicode stroller emoji exists, so
-// this hand-drawn glyph stands in for one next to the real emojis.
-const STROLLER_EMOJI =
-  '<path d="M53 9 42 31" stroke="#4B5563" stroke-width="4.5" stroke-linecap="round"/>' +
-  '<path d="M47 9h12" stroke="#4B5563" stroke-width="5" stroke-linecap="round"/>' +
-  '<path d="M16 36l-1 17M42 36l4 17" stroke="#4B5563" stroke-width="4" stroke-linecap="round"/>' +
-  '<path d="M5 28h41c0 9-7 15-20 15S5 37 5 28Z" fill="#F59DBD"/>' +
-  '<path d="M5 28C5 15 13 6 25 6c6 0 11 3 14 9L27 28Z" fill="#E25C8B"/>' +
-  '<path d="M11 24c0-8 5-14 13-15" fill="none" stroke="#F8B4CE" stroke-width="2.5" stroke-linecap="round"/>' +
-  '<circle cx="15" cy="53" r="6.5" fill="#2F3542"/>' +
-  '<circle cx="46" cy="53" r="6.5" fill="#2F3542"/>' +
-  '<circle cx="15" cy="53" r="2.4" fill="#E5E7EB"/>' +
-  '<circle cx="46" cy="53" r="2.4" fill="#E5E7EB"/>' +
-  '<circle cx="15" cy="53" r="1" fill="#6B7280"/>' +
-  '<circle cx="46" cy="53" r="1" fill="#6B7280"/>';
-
-/** Colour emoji-style pram glyph, sized by `className`. */
-export function strollerEmoji(className = "h-8 w-8") {
-  return `<svg viewBox="0 0 64 64" class="${className}" aria-hidden="true">${STROLLER_EMOJI}</svg>`;
-}
