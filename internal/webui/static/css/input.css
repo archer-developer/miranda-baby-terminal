@@ -10,11 +10,12 @@
  * Semantic tokens from the shared design-system (design-system/tokens.css),
  * written as plain custom properties — markup consumes them with Tailwind
  * v4's arbitrary-value shorthand, e.g. bg-(--color-surface)/70. Never
- * reference a ramp step in markup. The terminal adds three playful action
+ * reference a ramp step in markup. The terminal adds four playful action
  * accents on top: --color-feed (warm amber), --color-sleep (night violet),
- * --color-diaper (light sky blue), each with a text-safe emphasis variant
- * in both themes (spec §7.6). These tokens are the single source of event
- * colors: chart marks, legends and action icons all consume them.
+ * --color-walk (fresh emerald, contrasting both), --color-diaper (light
+ * sky blue), each with a text-safe emphasis variant in both themes
+ * (spec §7.6). These tokens are the single source of event colors: chart
+ * marks, legends and action icons all consume them.
  */
 @theme {
   --font-sans:
@@ -91,6 +92,8 @@
     --color-feed-text: var(--color-amber-700);
     --color-sleep: var(--color-violet-500);
     --color-sleep-text: var(--color-violet-700);
+    --color-walk: var(--color-emerald-500);
+    --color-walk-text: var(--color-emerald-700);
     --color-diaper: var(--color-sky-500);
     --color-diaper-text: var(--color-sky-700);
   }
@@ -128,8 +131,27 @@
     --color-feed-text: var(--color-amber-400);
     --color-sleep: var(--color-violet-400);
     --color-sleep-text: var(--color-violet-400);
+    --color-walk: var(--color-emerald-400);
+    --color-walk-text: var(--color-emerald-400);
     --color-diaper: var(--color-sky-400);
     --color-diaper-text: var(--color-sky-400);
+  }
+
+  /* Day strip overlays: a walk crossing a sleep or feeding segment shows
+     the overlap as a 50/50 mix of the two event colors at the same 70%
+     strength as the plain bars (spec §7.3). */
+  .strip-mix-sleep,
+  .strip-mix-feed {
+    background-color: var(--color-walk);
+    opacity: 0.7;
+  }
+  @supports (color: color-mix(in lab, red, red)) {
+    .strip-mix-sleep {
+      background-color: color-mix(in oklab, var(--color-walk) 50%, var(--color-sleep) 50%);
+    }
+    .strip-mix-feed {
+      background-color: color-mix(in oklab, var(--color-walk) 50%, var(--color-feed) 50%);
+    }
   }
 
   :focus-visible {

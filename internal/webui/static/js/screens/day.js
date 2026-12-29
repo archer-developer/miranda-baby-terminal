@@ -1,11 +1,11 @@
 // Day screen (P4, §7.3): "Сегодня" and "Вчера" as visually separate blocks,
 // each with summary cards (Еда / Сон / Прогулка / Подгузники), a 24-hour strip (bars
-// for processes: sleep, timed feedings and walks (walks in their own lane
-// because they can overlap a nap or a feeding); dots for facts: instant
-// feedings and diapers; now-line today) and the chronological
-// entry list. Tapping an entry opens a detail sheet with "Удалить" and, for
-// an unfinished timed feeding, "Указать окончание" (§4.4). No swipe or
-// long-press gestures.
+// for processes in the main lane: sleep, timed feedings and walks, with a
+// walk/sleep or walk/feeding overlap blended from the two event colors;
+// dots for facts: instant feedings and diapers; now-line today) and the
+// chronological entry list. Tapping an entry opens a detail sheet with
+// "Удалить" and, for an unfinished timed feeding, "Указать окончание"
+// (§4.4). No swipe or long-press gestures.
 import * as api from "../api.js";
 import * as store from "../store.js";
 import * as sheet from "../sheet.js";
@@ -17,13 +17,13 @@ import { confirmDialog } from "../dialog.js";
 import { t, fmtTime, fmtDateTime, fmtMinutes, fmtDate } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
 const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴", walk: "👟" };
-// Event colors come only from the --color-feed/sleep/diaper tokens
+// Event colors come only from the --color-feed/sleep/walk/diaper tokens
 // (input.css); the classes below must stay literal for Tailwind's scanner.
 const KIND_CHIP = {
   feeding: "bg-(--color-feed)/15",
   diaper: "bg-(--color-diaper)/15",
   sleep: "bg-(--color-sleep)/15",
-  walk: "bg-(--color-accent)/15",
+  walk: "bg-(--color-walk)/15",
 };
 const TIMED_TYPES = new Set(["breast", "expressed_milk", "formula"]);
 
@@ -188,7 +188,7 @@ function walkCard(day) {
   const w = day.walks;
   const lines = [];
   if (w.count > 0) lines.push(`<p>${t("day_walk_count", w.count)}</p>`);
-  if (w.open) lines.push(`<p class="font-medium text-(--color-accent-emphasis)">${t("day_walk_open", fmtMinutes(w.open.elapsedMinutes))}</p>`);
+  if (w.open) lines.push(`<p class="font-medium text-(--color-walk-text)">${t("day_walk_open", fmtMinutes(w.open.elapsedMinutes))}</p>`);
   return card(t("day_walk"), fmtMinutes(w.totalMinutes), lines.join(""));
 }
 
@@ -278,35 +278,70 @@ function feedingSpans(day) {
   return spans;
 }
 
+// Interval helpers for the strip's main lane: a walk shares it with sleep
+// and feedings, and the overlaps must be split out so their blended color
+// replaces the two plain segments instead of stacking translucent bars.
+function subtractSpans(spans, cuts) {
+  let parts = spans.map(([a, b]) => [a, b]);
+  for (const [ca, cb] of cuts) {
+    const next = [];
+    for (const [a, b] of parts) {
+      if (cb <= a || ca >= b) {
+        next.push([a, b]);
+        continue;
+      }
+      if (ca > a) next.push([a, ca]);
+      if (cb < b) next.push([cb, b]);
+    }
+    parts = next;
+  }
+  return parts.filter(([a, b]) => b > a);
+}
+
+function intersectSpans(as, bs) {
+  const out = [];
+  for (const [a1, b1] of as) {
+    for (const [a2, b2] of bs) {
+      const a = Math.max(a1, a2);
+      const b = Math.min(b1, b2);
+      if (b > a) out.push([a, b]);
+    }
+  }
+  return out;
+}
+
 function strip(day, isToday, otherDay, isNewer) {
   const pct = (min) => (Math.min(1440, Math.max(0, min)) / 1440) * 100;
-  const bars = sleepIntervals(day, isToday, otherDay, isNewer)
-    .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-sleep)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
-    .join("");
-  // Sleep and feeding share one bar track: they cannot happen at the same
-  // time (owner decision 2026-12-13), so a second lane would waste space.
-  // Walks get their own lane below it: a walk can overlap a stroller nap
-  // or a feeding.
-  const feedBars = feedingSpans(day)
-    .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-feed)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
-    .join("");
-  const walkBars = walkSpans(day, isToday, otherDay, isNewer)
-    .map(([a, b]) => `<div class="absolute top-[2rem] h-4 rounded-sm bg-(--color-accent)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
-    .join("");
+  const bar = (a, b, cls) =>
+    `<div class="absolute top-[0.3rem] h-6 rounded-sm ${cls}" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`;
+  const sleep = sleepIntervals(day, isToday, otherDay, isNewer);
+  const feed = feedingSpans(day);
+  const walk = walkSpans(day, isToday, otherDay, isNewer);
+  // One bar lane for every process (owner decision 2026-12-13 walked back
+  // 2026-12-29: walks live here too, not in a separate lane). Sleep and
+  // feeding never overlap each other; where a walk lands on either, that
+  // segment is a 50/50 blend of the two event colors.
+  const bars = [
+    ...subtractSpans(sleep, walk).map(([a, b]) => bar(a, b, "bg-(--color-sleep)/70")),
+    ...subtractSpans(feed, walk).map(([a, b]) => bar(a, b, "bg-(--color-feed)/70")),
+    ...subtractSpans(walk, [...sleep, ...feed]).map(([a, b]) => bar(a, b, "bg-(--color-walk)/70")),
+    ...intersectSpans(sleep, walk).map(([a, b]) => bar(a, b, "strip-mix-sleep")),
+    ...intersectSpans(feed, walk).map(([a, b]) => bar(a, b, "strip-mix-feed")),
+  ].join("");
   const dots = day.entries
     .filter((e) => e.kind === "feeding" && !(e.endedAt && e.endedAt !== e.startedAt))
     .map((e) => `<div class="absolute top-[0.675rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-feed)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const diaperDots = day.entries
     .filter((e) => e.kind === "diaper")
-    .map((e) => `<div class="absolute top-[3.25rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[2rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const now = isToday
     ? `<div class="absolute inset-y-0 w-px bg-(--color-text)" style="left:${pct(localMinutes(new Date().toISOString()))}%"></div>`
     : "";
   return `
     <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-2 pt-2">
-      <div class="relative h-[4.25rem]">${bars}${feedBars}${walkBars}${dots}${diaperDots}${now}</div>
+      <div class="relative h-[3rem]">${bars}${dots}${diaperDots}${now}</div>
       ${axis()}
       ${stripLegend()}
     </div>`;
@@ -347,7 +382,7 @@ function stripLegend() {
     <div class="mt-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-(--color-text-muted)">
       ${item('<span class="h-2 w-4 rounded-sm bg-(--color-sleep)/70"></span>', t("kind.sleep"))}
       ${item('<span class="h-2 w-4 rounded-sm bg-(--color-feed)/70"></span>', t("kind.feeding"))}
-      ${item('<span class="h-2 w-4 rounded-sm bg-(--color-accent)/70"></span>', t("kind.walk"))}
+      ${item('<span class="h-2 w-4 rounded-sm bg-(--color-walk)/70"></span>', t("kind.walk"))}
       ${item('<span class="h-2.5 w-2.5 rounded-full bg-(--color-diaper)"></span>', t("kind.diaper"))}
     </div>`;
 }

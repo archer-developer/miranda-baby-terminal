@@ -147,7 +147,7 @@ function render() {
     ? "border-2 border-(--color-sleep) bg-(--color-sleep)/15 text-(--color-sleep-text)"
     : "border border-(--color-border) bg-(--color-surface)/70 text-(--color-text)";
   const activeWalk = openWalk || staleWalk
-    ? "border-2 border-(--color-accent-emphasis) bg-(--color-accent)/15 text-(--color-accent-emphasis)"
+    ? "border-2 border-(--color-walk) bg-(--color-walk)/15 text-(--color-walk-text)"
     : "border border-(--color-border) bg-(--color-surface)/70 text-(--color-text)";
 
   container.innerHTML = `
@@ -179,7 +179,7 @@ function render() {
       </button>
       <button type="button" data-act="walk" ${disabled() ? "disabled" : ""}
               class="flex min-h-24 items-center gap-4 rounded-2xl px-5 py-4 text-left transition-colors ${activeWalk} ${dis}">
-        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-accent)/15 text-3xl" aria-hidden="true">👟</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-walk)/15 text-3xl" aria-hidden="true">👟</span>
         <span class="min-w-0 flex-1">
           <span class="block text-lg font-semibold leading-tight">${walkTitle}</span>
           <span class="mt-1 block text-sm opacity-80">${walkSub}</span>
@@ -790,7 +790,7 @@ function openWalkStaleSheet(wlk) {
         <div class="space-y-4">
           <p class="text-sm text-(--color-text-muted)">${t("walk_stale_question")}</p>
           <input name="endedAt" type="datetime-local" required class="w-full rounded-xl border border-(--color-border-strong) bg-(--color-bg) px-3.5 py-2.5 text-sm" />
-          <button type="button" class="save-btn w-full rounded-xl bg-(--color-accent-emphasis) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("save_button")}</button>
+          <button type="button" class="save-btn w-full rounded-xl bg-(--color-walk) px-4 py-3 text-base font-semibold text-white transition-opacity hover:opacity-90">${t("save_button")}</button>
           ${wlk ? `<button type="button" class="delete-btn w-full rounded-xl border border-(--color-danger-border) px-4 py-2.5 text-sm font-medium text-(--color-danger-text) hover:bg-(--color-danger-bg)">${t("walk_delete")}</button>` : ""}
         </div>`;
       const endInput = body.querySelector('[name="endedAt"]');

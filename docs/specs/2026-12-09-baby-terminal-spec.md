@@ -515,7 +515,7 @@ A fourth tab, "Baby album" (`#/album`), shows the child's photos as square thumb
 ### 7.2 Main screen
 
 - Four full-width buttons, each at least 96 px high: Feeding, Diaper, Sleep, Walk. Each shows a secondary line, e.g. "последнее: 14:20 (2 ч 05 мин назад)".
-- An open feeding, sleep or walk turns its button into the active state: "Окончить кормление (левая)" / "Проснулся" / "Закончить прогулку", a large timer and its accent color (walk uses the accent token).
+- An open feeding, sleep or walk turns its button into the active state: "Окончить кормление (левая)" / "Проснулся" / "Закончить прогулку", a large timer and its event color (`--color-feed` / `--color-sleep` / `--color-walk`).
 - Several can be active at once. The layout fits the buttons, the header and the tab bar without horizontal scrolling.
 - `extraOpenFeedings > 0` shows a small "+n незавершённых" link to the Day list.
 
@@ -525,7 +525,7 @@ A date picker above the blocks (§5.4): a native date input (max = the child's t
 
 Two visually separate blocks, "Сегодня" (top) and "Вчера" (below, with a muted header) by default (P4). Each block has:
 - summary cards for Еда, Сон, Прогулка and Подгузники;
-- a 24-hour strip chart: bars for processes (sleep, timed feedings, and walks — walks in their own lane because they can overlap with a nap or a feeding), dots for facts (instant feedings and diapers), and a now-line today;
+- a 24-hour strip chart: bars for processes in the main lane (sleep and timed feedings never overlap; walks use `--color-walk`, an emerald contrasting amber feed and violet sleep, and where a walk overlaps a sleep or feeding that segment is a 50/50 blend of the two event colors), dots for facts (instant feedings and diapers), and a now-line today;
 - an entry list. Tapping an entry opens a detail sheet with "Удалить" and, for an unfinished feeding, "Указать окончание". There are no swipe or long-press gestures.
 
 ### 7.4 Med card screen
@@ -551,7 +551,7 @@ The offline banner and the 502 banner are never shown together. Offline wins.
   - the inline pre-paint script in both shells, which defaults to dark until the first toggle (owner decision 2026-12-17; the OS preference is ignored);
   - the `fouc-lock`.
   The storage key is `baby-terminal-theme`.
-- **Tokens:** Miranda's semantic tokens, plus `--color-feed`, `--color-sleep` and `--color-diaper` in light and dark variants.
+- **Tokens:** Miranda's semantic tokens, plus `--color-feed`, `--color-sleep`, `--color-walk` and `--color-diaper` in light and dark variants.
 - **Theme colors:** a terminal-specific `theme-color` per theme, kept in sync between `theme.js` and the pre-paint script.
 - **Style:** rounder corners, an emoji or illustration per action, playful empty-state copy.
 - **Night:** in dark theme, large surfaces use the darkest palette.
@@ -849,5 +849,5 @@ server {
 - [ ] S-102 [UI] The main screen has a fourth walk button: "Начать прогулку" logs a walk with one tap and no extra fields; while open the button is active with a live timer and reads "Закончить прогулку", which finishes it with one tap and no options (rev 7, §5.3)
 - [ ] S-103 [UI] A stale walk, or an "already open" `STATE_CONFLICT` with no open walk in state, opens a sheet requiring a return time within start + 16 h and offering "Удалить эту прогулку"; a stale walk is never offered for one-tap finish (rev 7, §5.3)
 - [ ] S-104 [UI] With undo on, undo of a walk start deletes the walk; undo of a walk finish deletes the closed walk and re-creates it with its original start and end; both refresh state and days (rev 7, §5.9)
-- [ ] S-105 [UI] The Day screen shows a Walk summary card (count, total minutes, open elapsed), walk bars on the 24-hour strip (a process like sleep, in its own lane, open walks running to now / the day's end, legend entry included) and walk entries ("Прогулка · 45 мин" / "Прогулка · без окончания") in the chronological list, deletable from the detail sheet; strings exist in en/be/ru (rev 7, §7.3)
+- [ ] S-105 [UI] The Day screen shows a Walk summary card (count, total minutes, open elapsed), walk bars in the main lane of the 24-hour strip (a process like sleep, open walks running to now / the day's end, `--color-walk` contrasting sleep and feeding, overlaps with a sleep or feeding blended 50/50, legend entry included) and walk entries ("Прогулка · 45 мин" / "Прогулка · без окончания") in the chronological list, deletable from the detail sheet; strings exist in en/be/ru (rev 7, §7.3)
 - [ ] S-106 [LOGIC] A started/finished walk produces push notifications (`walk_started`/`walk_finished`, localized per subscription languages) and refreshes open screens over `/ws/state`; the card's allowlist for the terminal token includes `medical.log_walk`, `medical.finish_walk`, `medical.list_walks`, `medical.delete_walk` (rev 7, §3.4, §5.11)
