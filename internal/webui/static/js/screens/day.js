@@ -15,13 +15,13 @@ import { showToast } from "../toast.js";
 import { confirmDialog } from "../dialog.js";
 import { t, fmtTime, fmtDateTime, fmtMinutes, fmtDate } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
-import { icon } from "../icons.js";
+import { strollerEmoji } from "../icons.js";
 
 const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴" };
-// Walk uses the shared pram icon (no stroller emoji exists) while the rest
-// keep the playful emoji look.
+// Walk uses a colour emoji-style pram glyph (Unicode has no stroller emoji)
+// alongside the real emojis of the other entry kinds.
 function kindIcon(kind, size) {
-  return kind === "walk" ? icon("stroller", size) : KIND_EMOJI[kind] || "";
+  return kind === "walk" ? strollerEmoji(size) : KIND_EMOJI[kind] || "";
 }
 // Event colors come only from the --color-feed/sleep/diaper tokens
 // (input.css); the classes below must stay literal for Tailwind's scanner.
@@ -358,7 +358,7 @@ function renderDetail(body, ctl, entry) {
   body.innerHTML = `
     <div class="space-y-4">
       <div class="flex items-start gap-3">
-        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-3xl ${KIND_CHIP[entry.kind] || ""}" aria-hidden="true">${kindIcon(entry.kind, "h-7 w-7")}</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-3xl ${KIND_CHIP[entry.kind] || ""}" aria-hidden="true">${kindIcon(entry.kind, "h-8 w-8")}</span>
         <div class="min-w-0">
           <p class="text-base font-semibold text-(--color-text)">${t("kind." + entry.kind)}</p>
           <p class="text-sm text-(--color-text-muted)">${esc(entry.summary)}</p>

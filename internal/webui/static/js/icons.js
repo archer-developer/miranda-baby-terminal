@@ -1,7 +1,9 @@
 // Shared inline-SVG icon set, Lucide-style 24x24 stroke icons (design-system
 // iconography): callers control size/color through the className passed in.
 // Only icons the terminal actually uses belong here. Action emojis on the
-// main buttons are spec §7.6's playful style, not part of this set.
+// main buttons are spec §7.6's playful style, not part of the line set;
+// strollerEmoji is the one colour glyph kept here because Unicode has no
+// stroller emoji to match 🍼🧷😴.
 
 const ICON_PATHS = {
   refresh:
@@ -21,10 +23,6 @@ const ICON_PATHS = {
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   minus: '<line x1="5" y1="12" x2="19" y2="12"/>',
   clock: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 16 14"/>',
-  // baby-carriage from Tabler Icons (MIT) — Lucide has no pram; Tabler uses
-  // the same 24×24 grid, 2px stroke and round caps/joins as the set above.
-  stroller:
-    '<path d="M6 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M16 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M2 5h2.5l1.632 4.897a6 6 0 0 0 5.693 4.103h2.675a5.5 5.5 0 0 0 0 -11h-.5v6"/><path d="M6 9h14"/><path d="M9 17l1 -3"/><path d="M16 14l1 3"/>',
   key: '<circle cx="7" cy="15" r="4"/><path d="M9.5 12.5 20 2"/><path d="M17 5l3 3"/><path d="M14 8l2.5 2.5"/>',
   settings:
     '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
@@ -34,4 +32,26 @@ const ICON_PATHS = {
 export function icon(name, className = "h-4 w-4") {
   const paths = ICON_PATHS[name] || "";
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}" aria-hidden="true">${paths}</svg>`;
+}
+
+// Flat, vivid pram in the same visual weight as a colour emoji: rose hood and
+// bassinet, slate frame, dark wheels. No Unicode stroller emoji exists, so
+// this hand-drawn glyph stands in for one next to the real emojis.
+const STROLLER_EMOJI =
+  '<path d="M53 9 42 31" stroke="#4B5563" stroke-width="4.5" stroke-linecap="round"/>' +
+  '<path d="M47 9h12" stroke="#4B5563" stroke-width="5" stroke-linecap="round"/>' +
+  '<path d="M16 36l-1 17M42 36l4 17" stroke="#4B5563" stroke-width="4" stroke-linecap="round"/>' +
+  '<path d="M5 28h41c0 9-7 15-20 15S5 37 5 28Z" fill="#F59DBD"/>' +
+  '<path d="M5 28C5 15 13 6 25 6c6 0 11 3 14 9L27 28Z" fill="#E25C8B"/>' +
+  '<path d="M11 24c0-8 5-14 13-15" fill="none" stroke="#F8B4CE" stroke-width="2.5" stroke-linecap="round"/>' +
+  '<circle cx="15" cy="53" r="6.5" fill="#2F3542"/>' +
+  '<circle cx="46" cy="53" r="6.5" fill="#2F3542"/>' +
+  '<circle cx="15" cy="53" r="2.4" fill="#E5E7EB"/>' +
+  '<circle cx="46" cy="53" r="2.4" fill="#E5E7EB"/>' +
+  '<circle cx="15" cy="53" r="1" fill="#6B7280"/>' +
+  '<circle cx="46" cy="53" r="1" fill="#6B7280"/>';
+
+/** Colour emoji-style pram glyph, sized by `className`. */
+export function strollerEmoji(className = "h-8 w-8") {
+  return `<svg viewBox="0 0 64 64" class="${className}" aria-hidden="true">${STROLLER_EMOJI}</svg>`;
 }

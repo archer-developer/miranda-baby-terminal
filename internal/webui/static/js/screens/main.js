@@ -8,7 +8,7 @@ import * as sheet from "../sheet.js";
 import * as undo from "../undo.js";
 import { doWrite, afterWrite } from "../write.js";
 import { stepperRow, wireSteppers, toLocalInput } from "../form.js";
-import { icon } from "../icons.js";
+import { strollerEmoji } from "../icons.js";
 import { showToast } from "../toast.js";
 import { confirmDialog } from "../dialog.js";
 import { t, fmtTime, fmtAgo } from "../i18n.js";
@@ -180,7 +180,7 @@ function render() {
       </button>
       <button type="button" data-act="walk" ${disabled() ? "disabled" : ""}
               class="flex min-h-24 items-center gap-4 rounded-2xl px-5 py-4 text-left transition-colors ${activeWalk} ${dis}">
-        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-accent)/15" aria-hidden="true">${icon("stroller", "h-7 w-7")}</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-accent)/15" aria-hidden="true">${strollerEmoji("h-8 w-8")}</span>
         <span class="min-w-0 flex-1">
           <span class="block text-lg font-semibold leading-tight">${walkTitle}</span>
           <span class="mt-1 block text-sm opacity-80">${walkSub}</span>
