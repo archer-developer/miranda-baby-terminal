@@ -15,8 +15,14 @@ import { showToast } from "../toast.js";
 import { confirmDialog } from "../dialog.js";
 import { t, fmtTime, fmtDateTime, fmtMinutes, fmtDate } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
+import { icon } from "../icons.js";
 
-const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴", walk: "🚶" };
+const KIND_EMOJI = { feeding: "🍼", diaper: "🧷", sleep: "😴" };
+// Walk uses the shared pram icon (no stroller emoji exists) while the rest
+// keep the playful emoji look.
+function kindIcon(kind, size) {
+  return kind === "walk" ? icon("stroller", size) : KIND_EMOJI[kind] || "";
+}
 // Event colors come only from the --color-feed/sleep/diaper tokens
 // (input.css); the classes below must stay literal for Tailwind's scanner.
 const KIND_CHIP = {
@@ -331,7 +337,7 @@ function entryList(day, isToday) {
     <button type="button" data-entry="${esc(e.id)}" data-day="${isToday ? "today" : "yesterday"}"
             class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-(--color-surface-2)">
       <span class="w-12 shrink-0 text-xs tabular-nums text-(--color-text-faint)">${fmtTime(e.startedAt)}</span>
-      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg ${KIND_CHIP[e.kind] || ""}" aria-hidden="true">${KIND_EMOJI[e.kind] || ""}</span>
+      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg ${KIND_CHIP[e.kind] || ""}" aria-hidden="true">${kindIcon(e.kind, "h-5 w-5")}</span>
       <span class="min-w-0 flex-1 truncate text-sm text-(--color-text)">${esc(e.summary)}</span>
       ${e.unfinished ? `<span class="shrink-0 rounded-full bg-(--color-warning-bg)/10 px-2 py-0.5 text-[10px] font-medium text-(--color-warning-text)">${t("entry.unfinished")}</span>` : ""}
     </button>`).join("");
@@ -352,7 +358,7 @@ function renderDetail(body, ctl, entry) {
   body.innerHTML = `
     <div class="space-y-4">
       <div class="flex items-start gap-3">
-        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-3xl ${KIND_CHIP[entry.kind] || ""}" aria-hidden="true">${KIND_EMOJI[entry.kind] || ""}</span>
+        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-3xl ${KIND_CHIP[entry.kind] || ""}" aria-hidden="true">${kindIcon(entry.kind, "h-7 w-7")}</span>
         <div class="min-w-0">
           <p class="text-base font-semibold text-(--color-text)">${t("kind." + entry.kind)}</p>
           <p class="text-sm text-(--color-text-muted)">${esc(entry.summary)}</p>
