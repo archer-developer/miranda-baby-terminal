@@ -525,7 +525,7 @@ A date picker above the blocks (§5.4): a native date input (max = the child's t
 
 Two visually separate blocks, "Сегодня" (top) and "Вчера" (below, with a muted header) by default (P4). Each block has:
 - summary cards for Еда, Сон, Прогулка and Подгузники;
-- a 24-hour strip chart (sleep bars, feeding dots, diaper ticks, and a now-line today);
+- a 24-hour strip chart: bars for processes (sleep, timed feedings, and walks — walks in their own lane because they can overlap with a nap or a feeding), dots for facts (instant feedings and diapers), and a now-line today;
 - an entry list. Tapping an entry opens a detail sheet with "Удалить" and, for an unfinished feeding, "Указать окончание". There are no swipe or long-press gestures.
 
 ### 7.4 Med card screen
@@ -849,5 +849,5 @@ server {
 - [ ] S-102 [UI] The main screen has a fourth walk button: "Начать прогулку" logs a walk with one tap and no extra fields; while open the button is active with a live timer and reads "Закончить прогулку", which finishes it with one tap and no options (rev 7, §5.3)
 - [ ] S-103 [UI] A stale walk, or an "already open" `STATE_CONFLICT` with no open walk in state, opens a sheet requiring a return time within start + 16 h and offering "Удалить эту прогулку"; a stale walk is never offered for one-tap finish (rev 7, §5.3)
 - [ ] S-104 [UI] With undo on, undo of a walk start deletes the walk; undo of a walk finish deletes the closed walk and re-creates it with its original start and end; both refresh state and days (rev 7, §5.9)
-- [ ] S-105 [UI] The Day screen shows a Walk summary card (count, total minutes, open elapsed) and walk entries ("Прогулка · 45 мин" / "Прогулка · без окончания") in the chronological list, deletable from the detail sheet; strings exist in en/be/ru (rev 7, §7.3)
+- [ ] S-105 [UI] The Day screen shows a Walk summary card (count, total minutes, open elapsed), walk bars on the 24-hour strip (a process like sleep, in its own lane, open walks running to now / the day's end, legend entry included) and walk entries ("Прогулка · 45 мин" / "Прогулка · без окончания") in the chronological list, deletable from the detail sheet; strings exist in en/be/ru (rev 7, §7.3)
 - [ ] S-106 [LOGIC] A started/finished walk produces push notifications (`walk_started`/`walk_finished`, localized per subscription languages) and refreshes open screens over `/ws/state`; the card's allowlist for the terminal token includes `medical.log_walk`, `medical.finish_walk`, `medical.list_walks`, `medical.delete_walk` (rev 7, §3.4, §5.11)

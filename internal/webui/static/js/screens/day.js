@@ -1,6 +1,7 @@
 // Day screen (P4, §7.3): "Сегодня" and "Вчера" as visually separate blocks,
 // each with summary cards (Еда / Сон / Прогулка / Подгузники), a 24-hour strip (bars
-// for processes: sleep and timed feedings; dots for facts: instant
+// for processes: sleep, timed feedings and walks (walks in their own lane
+// because they can overlap a nap or a feeding); dots for facts: instant
 // feedings and diapers; now-line today) and the chronological
 // entry list. Tapping an entry opens a detail sheet with "Удалить" and, for
 // an unfinished timed feeding, "Указать окончание" (§4.4). No swipe or
@@ -233,10 +234,38 @@ function sleepIntervals(day, isToday, otherDay, isNewer) {
   return intervals;
 }
 
+// Walks are processes like sleep: a bar from start to end, or to now / the
+// day's end while open. A walk started the previous day carries its tail
+// into the newer block, mirroring the sleep logic above.
+function walkSpans(day, isToday, otherDay, isNewer) {
+  const spans = [];
+  const onDay = (iso) => localDate(iso) === day.date;
+  const nowMinutes = () => localMinutes(new Date().toISOString());
+  for (const e of day.entries) {
+    if (e.kind !== "walk") continue;
+    const start = onDay(e.startedAt) ? localMinutes(e.startedAt) : 0;
+    const end = e.endedAt
+      ? (onDay(e.endedAt) ? localMinutes(e.endedAt) : 1440)
+      : (isToday ? nowMinutes() : 1440);
+    spans.push([start, Math.max(end, start + 5)]);
+  }
+  if (otherDay && isNewer) {
+    for (const e of otherDay.entries) {
+      if (e.kind !== "walk" || onDay(e.startedAt)) continue;
+      const crosses = !e.endedAt || onDay(e.endedAt);
+      if (!crosses) continue;
+      const end = e.endedAt ? localMinutes(e.endedAt) : (isToday ? nowMinutes() : 1440);
+      if (end > 0) spans.push([0, Math.max(end, 5)]);
+    }
+  }
+  return spans;
+}
+
 // Shape encodes semantics (owner decision 2026-12-13): a process with a
 // duration is a bar, a one-off fact is a dot. Timed feedings with a known
 // end are bars; instant feedings (water/solids, endedAt == startedAt) and
-// unfinished ones are dots. Diapers are always dots.
+// unfinished ones are dots. Walks and sleep are always processes; diapers
+// are always dots.
 function feedingSpans(day) {
   const spans = [];
   const onDay = (iso) => localDate(iso) === day.date;
@@ -256,8 +285,13 @@ function strip(day, isToday, otherDay, isNewer) {
     .join("");
   // Sleep and feeding share one bar track: they cannot happen at the same
   // time (owner decision 2026-12-13), so a second lane would waste space.
+  // Walks get their own lane below it: a walk can overlap a stroller nap
+  // or a feeding.
   const feedBars = feedingSpans(day)
     .map(([a, b]) => `<div class="absolute top-[0.3rem] h-6 rounded-sm bg-(--color-feed)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
+    .join("");
+  const walkBars = walkSpans(day, isToday, otherDay, isNewer)
+    .map(([a, b]) => `<div class="absolute top-[2rem] h-4 rounded-sm bg-(--color-accent)/70" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%"></div>`)
     .join("");
   const dots = day.entries
     .filter((e) => e.kind === "feeding" && !(e.endedAt && e.endedAt !== e.startedAt))
@@ -265,14 +299,14 @@ function strip(day, isToday, otherDay, isNewer) {
     .join("");
   const diaperDots = day.entries
     .filter((e) => e.kind === "diaper")
-    .map((e) => `<div class="absolute top-[2rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
+    .map((e) => `<div class="absolute top-[3.25rem] h-3 w-3 -translate-x-1/2 rounded-full bg-(--color-diaper)" style="left:${pct(localMinutes(e.startedAt))}%"></div>`)
     .join("");
   const now = isToday
     ? `<div class="absolute inset-y-0 w-px bg-(--color-text)" style="left:${pct(localMinutes(new Date().toISOString()))}%"></div>`
     : "";
   return `
     <div class="mt-3 rounded-xl border border-(--color-border) bg-(--color-surface)/50 px-3 pb-2 pt-2">
-      <div class="relative h-[3rem]">${bars}${feedBars}${dots}${diaperDots}${now}</div>
+      <div class="relative h-[4.25rem]">${bars}${feedBars}${walkBars}${dots}${diaperDots}${now}</div>
       ${axis()}
       ${stripLegend()}
     </div>`;
@@ -313,6 +347,7 @@ function stripLegend() {
     <div class="mt-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-(--color-text-muted)">
       ${item('<span class="h-2 w-4 rounded-sm bg-(--color-sleep)/70"></span>', t("kind.sleep"))}
       ${item('<span class="h-2 w-4 rounded-sm bg-(--color-feed)/70"></span>', t("kind.feeding"))}
+      ${item('<span class="h-2 w-4 rounded-sm bg-(--color-accent)/70"></span>', t("kind.walk"))}
       ${item('<span class="h-2.5 w-2.5 rounded-full bg-(--color-diaper)"></span>', t("kind.diaper"))}
     </div>`;
 }
