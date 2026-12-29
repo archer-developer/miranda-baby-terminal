@@ -1,7 +1,7 @@
 // Day screen (P4, §7.3): "Сегодня" and "Вчера" as visually separate blocks,
 // each with summary cards (Еда / Сон / Прогулка / Подгузники), a 24-hour strip (bars
 // for processes in the main lane: sleep, timed feedings and walks, with a
-// walk/sleep or walk/feeding overlap blended from the two event colors;
+// walk/sleep or walk/feeding overlap striped in the two event colors;
 // dots for facts: instant feedings and diapers; now-line today) and the
 // chronological entry list. Tapping an entry opens a detail sheet with
 // "Удалить" and, for an unfinished timed feeding, "Указать окончание"
@@ -279,7 +279,7 @@ function feedingSpans(day) {
 }
 
 // Interval helpers for the strip's main lane: a walk shares it with sleep
-// and feedings, and the overlaps must be split out so their blended color
+// and feedings, and the overlaps must be split out so their striped segment
 // replaces the two plain segments instead of stacking translucent bars.
 function subtractSpans(spans, cuts) {
   let parts = spans.map(([a, b]) => [a, b]);
@@ -320,13 +320,14 @@ function strip(day, isToday, otherDay, isNewer) {
   // One bar lane for every process (owner decision 2026-12-13 walked back
   // 2026-12-29: walks live here too, not in a separate lane). Sleep and
   // feeding never overlap each other; where a walk lands on either, that
-  // segment is a 50/50 blend of the two event colors.
+  // segment is striped diagonally in the two event colors (owner decision
+  // 2026-12-29: no color mixing — both colors are already in the legend).
   const bars = [
     ...subtractSpans(sleep, walk).map(([a, b]) => bar(a, b, "bg-(--color-sleep)/70")),
     ...subtractSpans(feed, walk).map(([a, b]) => bar(a, b, "bg-(--color-feed)/70")),
     ...subtractSpans(walk, [...sleep, ...feed]).map(([a, b]) => bar(a, b, "bg-(--color-walk)/70")),
-    ...intersectSpans(sleep, walk).map(([a, b]) => bar(a, b, "strip-mix-sleep")),
-    ...intersectSpans(feed, walk).map(([a, b]) => bar(a, b, "strip-mix-feed")),
+    ...intersectSpans(sleep, walk).map(([a, b]) => bar(a, b, "strip-walk-sleep")),
+    ...intersectSpans(feed, walk).map(([a, b]) => bar(a, b, "strip-walk-feed")),
   ].join("");
   const dots = day.entries
     .filter((e) => e.kind === "feeding" && !(e.endedAt && e.endedAt !== e.startedAt))

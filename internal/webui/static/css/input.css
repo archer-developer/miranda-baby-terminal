@@ -137,21 +137,32 @@
     --color-diaper-text: var(--color-sky-400);
   }
 
-  /* Day strip overlays: a walk crossing a sleep or feeding segment shows
-     the overlap as a 50/50 mix of the two event colors at the same 70%
-     strength as the plain bars (spec §7.3). */
-  .strip-mix-sleep,
-  .strip-mix-feed {
+  /* Day strip overlays: a walk crossing a sleep or feeding segment is
+     drawn as diagonal alternating stripes of the two event colors, at the
+     same 70% strength as the plain bars — both colors are already in the
+     legend, so no extra mixed-color entries are needed (spec §7.3). */
+  .strip-walk-sleep,
+  .strip-walk-feed {
     background-color: var(--color-walk);
     opacity: 0.7;
   }
-  @supports (color: color-mix(in lab, red, red)) {
-    .strip-mix-sleep {
-      background-color: color-mix(in oklab, var(--color-walk) 50%, var(--color-sleep) 50%);
-    }
-    .strip-mix-feed {
-      background-color: color-mix(in oklab, var(--color-walk) 50%, var(--color-feed) 50%);
-    }
+  .strip-walk-sleep {
+    background-image: repeating-linear-gradient(
+      45deg,
+      var(--color-walk) 0,
+      var(--color-walk) 3px,
+      var(--color-sleep) 3px,
+      var(--color-sleep) 6px
+    );
+  }
+  .strip-walk-feed {
+    background-image: repeating-linear-gradient(
+      45deg,
+      var(--color-walk) 0,
+      var(--color-walk) 3px,
+      var(--color-feed) 3px,
+      var(--color-feed) 6px
+    );
   }
 
   :focus-visible {
