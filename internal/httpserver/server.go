@@ -86,6 +86,7 @@ func WithPusher(p Pusher) Option { return func(s *Server) { s.pusher = p } }
 // Server holds the route tree's dependencies.
 type Server struct {
 	children []config.ChildConfig
+	banners  []config.BannerConfig
 	auth     AuthClient
 	card     CardClient
 	push     PushSource
@@ -119,6 +120,7 @@ func (s *Server) Handler() http.Handler { return s.handler }
 func NewServer(cfg config.Config, auth AuthClient, card CardClient, source PushSource, logger *slog.Logger, opts ...Option) *Server {
 	s := &Server{
 		children: cfg.Children,
+		banners:  cfg.Banners,
 		auth:     auth,
 		card:     card,
 		push:     source,
@@ -351,7 +353,48 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 			Timezone:    child.Timezone,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": sess.User, "children": views})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":     sess.User,
+		"children": views,
+		"banners":  s.bannerViews(),
+	})
+}
+
+type bannerView struct {
+	ID        string            `json:"id"`
+	Type      string            `json:"type"`
+	Icon      string            `json:"icon,omitempty"`
+	Message   map[string]string `json:"message"`
+	Frequency bannerFrequency   `json:"frequency"`
+}
+
+type bannerFrequency struct {
+	Mode         string `json:"mode"`
+	At           string `json:"at,omitempty"`
+	EverySeconds int64  `json:"everySeconds,omitempty"`
+}
+
+// bannerViews lists the enabled banners for the PWA; disabled ones are not
+// published at all. Always a non-nil slice so the JSON is [] not null.
+func (s *Server) bannerViews() []bannerView {
+	views := make([]bannerView, 0, len(s.banners))
+	for _, b := range s.banners {
+		if !b.Enabled {
+			continue
+		}
+		views = append(views, bannerView{
+			ID:      b.ID,
+			Type:    b.Type,
+			Icon:    b.Icon,
+			Message: b.Message,
+			Frequency: bannerFrequency{
+				Mode:         b.Frequency.Mode,
+				At:           b.Frequency.At,
+				EverySeconds: int64(b.Frequency.Every.Seconds()),
+			},
+		})
+	}
+	return views
 }
 
 // visibleChildren probes each configured child with list_diapers (limit 1,

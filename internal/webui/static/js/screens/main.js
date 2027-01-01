@@ -12,6 +12,7 @@ import { showToast } from "../toast.js";
 import { confirmDialog } from "../dialog.js";
 import { t, fmtTime, fmtAgo } from "../i18n.js";
 import * as clientlog from "../clientlog.js";
+import * as banners from "../banners.js";
 
 let container = null;
 let state = null;
@@ -66,31 +67,13 @@ export function unmount() {
   container = null;
 }
 
-// Daily vitamin D reminder. A tap stores the dismissal time on this device
-// (localStorage baby-terminal-vitd-done, spec §4.1); the reminder is due
-// again once the local clock passes the next 08:00. Per device, not shared:
-// the terminal holds no baby data (C3), so there is no server-side state.
-const VITD_KEY = "baby-terminal-vitd-done";
-const VITD_HOUR = 8;
-let vitdShown = false;
-
-function vitdDue(now = new Date()) {
-  const periodStart = new Date(now);
-  periodStart.setHours(VITD_HOUR, 0, 0, 0);
-  if (periodStart > now) periodStart.setDate(periodStart.getDate() - 1);
-  let done = 0;
-  try {
-    done = Number(localStorage.getItem(VITD_KEY)) || 0;
-  } catch {
-    // storage unavailable: keep showing the reminder
-  }
-  return done < periodStart.getTime();
-}
+// Signature of the banners rendered last; a change (a banner came due, e.g.
+// 08:00 passed while the screen stayed open) triggers a re-render.
+let bannersShown = "";
 
 function tick() {
   if (!container) return;
-  // The reminder reappears at 08:00 even if the screen stays open.
-  if (state && vitdDue() !== vitdShown) render();
+  if (state && banners.signature() !== bannersShown) render();
   for (const el of container.querySelectorAll("[data-timer-start]")) {
     const start = Date.parse(el.dataset.timerStart);
     el.textContent = clock(Date.now() + skew - start);
@@ -173,16 +156,12 @@ function render() {
     ? "border-2 border-(--color-walk) bg-(--color-walk)/15 text-(--color-walk-text)"
     : "border border-(--color-border) bg-(--color-surface)/70 text-(--color-text)";
 
-  vitdShown = vitdDue();
+  bannersShown = banners.signature();
 
   container.innerHTML = `
     <div class="flex flex-col gap-3 p-4">
       ${ro ? `<div class="rounded-lg bg-(--color-surface-2) px-3 py-2 text-center text-xs font-medium text-(--color-text-muted)">${t("readonly_chip")}</div>` : ""}
-      ${vitdShown ? `<button type="button" data-act="vitd"
-              class="flex items-center gap-3 rounded-2xl border border-(--color-border) bg-(--color-surface-2) px-4 py-3 text-left text-(--color-text)">
-        <span class="text-2xl" aria-hidden="true">💧</span>
-        <span class="min-w-0 flex-1 text-base font-medium leading-tight">${t("vitd_reminder")}</span>
-      </button>` : ""}
+      ${banners.html()}
       <button type="button" data-act="feeding" ${disabled() ? "disabled" : ""}
               class="flex min-h-24 items-center gap-4 rounded-2xl px-5 py-4 text-left transition-colors ${activeFeed} ${dis}">
         <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-(--color-feed)/15 text-3xl" aria-hidden="true">🍼</span>
@@ -218,14 +197,12 @@ function render() {
       ${state.extraOpenFeedings > 0 ? `<a href="#/day" class="text-center text-sm font-medium text-(--color-accent-emphasis)">${t("extra_open_feedings", state.extraOpenFeedings)}</a>` : ""}
     </div>`;
 
-  container.querySelector('[data-act="vitd"]')?.addEventListener("click", () => {
-    try {
-      localStorage.setItem(VITD_KEY, String(Date.now()));
-    } catch {
-      // storage unavailable: the reminder just comes back on next render
-    }
-    render();
-  });
+  for (const el of container.querySelectorAll("[data-banner]")) {
+    el.addEventListener("click", () => {
+      banners.dismiss(el.dataset.banner);
+      render();
+    });
+  }
   container.querySelector('[data-act="feeding"]').addEventListener("click", onFeedingTap);
   container.querySelector('[data-act="diaper"]').addEventListener("click", onDiaperTap);
   container.querySelector('[data-act="sleep"]').addEventListener("click", onSleepTap);

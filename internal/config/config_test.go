@@ -53,6 +53,73 @@ func TestLoad_MinimalFile_KeepsDefaults(t *testing.T) {
 	assert.Equal(t, "Europe/Minsk", cfg.Children[0].Timezone)
 }
 
+func TestLoad_Banners_DefaultVitaminD(t *testing.T) {
+	cfg, err := Load(writeConfig(t, validYAML))
+	require.NoError(t, err)
+	require.Len(t, cfg.Banners, 1)
+	b := cfg.Banners[0]
+	assert.Equal(t, "vitamin_d", b.ID)
+	assert.True(t, b.Enabled)
+	assert.Equal(t, FreqDaily, b.Frequency.Mode)
+	assert.Equal(t, "08:00", b.Frequency.At)
+}
+
+func TestLoad_Banners_FileReplacesList(t *testing.T) {
+	cfg, err := Load(writeConfig(t, validYAML+`
+banners:
+  - id: vitamin_d
+    enabled: false
+    type: reminder
+    message: {ru: "x"}
+    frequency: {mode: once}
+  - id: iron
+    enabled: true
+    type: warning
+    message: {en: "Iron drops"}
+    frequency: {mode: interval, every: 6h}
+`))
+	require.NoError(t, err)
+	require.Len(t, cfg.Banners, 2)
+	assert.False(t, cfg.Banners[0].Enabled)
+	assert.Equal(t, 6*time.Hour, cfg.Banners[1].Frequency.Every)
+
+	cfg, err = Load(writeConfig(t, validYAML+"\nbanners: []\n"))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Banners)
+}
+
+func TestValidate_BannerRejections(t *testing.T) {
+	good := BannerConfig{
+		ID: "b", Enabled: true, Type: BannerInfo,
+		Message:   map[string]string{"ru": "x"},
+		Frequency: BannerFrequency{Mode: FreqOnce},
+	}
+	tests := []struct {
+		name   string
+		mutate func(*BannerConfig)
+		want   string
+	}{
+		{"empty id", func(b *BannerConfig) { b.ID = "" }, "id"},
+		{"bad type", func(b *BannerConfig) { b.Type = "loud" }, "type"},
+		{"no message", func(b *BannerConfig) { b.Message = nil }, "message"},
+		{"bad language", func(b *BannerConfig) { b.Message = map[string]string{"de": "x"} }, "language"},
+		{"bad mode", func(b *BannerConfig) { b.Frequency.Mode = "weekly" }, "mode"},
+		{"daily bad time", func(b *BannerConfig) { b.Frequency = BannerFrequency{Mode: FreqDaily, At: "8am"} }, "HH:MM"},
+		{"interval zero", func(b *BannerConfig) { b.Frequency = BannerFrequency{Mode: FreqInterval} }, "every"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b := good
+			tc.mutate(&b)
+			err := validateBanners([]BannerConfig{b})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+	assert.NoError(t, validateBanners([]BannerConfig{good}))
+	assert.Error(t, validateBanners([]BannerConfig{good, good}), "duplicate id")
+}
+
 func TestLoad_LaterFileOverridesEarlier(t *testing.T) {
 	first := writeConfig(t, validYAML+`
 http_addr: "127.0.0.1:9000"

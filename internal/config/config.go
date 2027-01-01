@@ -38,6 +38,7 @@ type Config struct {
 	Logging      LoggingConfig     `yaml:"logging"`
 	Push         PushConfig        `yaml:"push"`
 	Album        AlbumConfig       `yaml:"album"`
+	Banners      []BannerConfig    `yaml:"banners"`
 	Backup       BackupConfig      `yaml:"backup"`
 }
 
@@ -143,6 +144,7 @@ func Default() Config {
 			DBPath:      "data/album.db",
 			MaxUploadMB: 25,
 		},
+		Banners: defaultBanners(),
 		// Disabled by default: Dir is deployment-specific (production: a
 		// NAS mount), so there is no safe default to silently write to.
 		Backup: BackupConfig{
@@ -261,6 +263,9 @@ func (c Config) validate() error {
 		if c.Album.MaxUploadMB <= 0 || c.Album.MaxUploadMB > 100 {
 			return fmt.Errorf("config: album.max_upload_mb must be between 1 and 100, got %d", c.Album.MaxUploadMB)
 		}
+	}
+	if err := validateBanners(c.Banners); err != nil {
+		return err
 	}
 	return c.Backup.validate()
 }

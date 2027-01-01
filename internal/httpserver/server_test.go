@@ -576,6 +576,29 @@ func TestSession_OmitsInaccessibleChildren(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "Скрытый", "unreadable children's names must never be shown")
 }
 
+func TestSession_ReportsBanners(t *testing.T) {
+	env := newTestEnv(t, kidChildren())
+	cookie := &http.Cookie{Name: sessionCookie, Value: "tok-alice"}
+
+	rec := doJSON(t, env.handler, http.MethodGet, "/api/session", "", cookie)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Banners []bannerView `json:"banners"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Banners, 1, "the vitamin D banner is on by default")
+	assert.Equal(t, "vitamin_d", body.Banners[0].ID)
+	assert.Equal(t, "daily", body.Banners[0].Frequency.Mode)
+	assert.Equal(t, "08:00", body.Banners[0].Frequency.At)
+	assert.NotEmpty(t, body.Banners[0].Message["ru"])
+}
+
+func TestSession_DisabledBannerNotPublished(t *testing.T) {
+	s := &Server{banners: []config.BannerConfig{{ID: "x", Enabled: false}}}
+	assert.Empty(t, s.bannerViews())
+	assert.NotNil(t, s.bannerViews(), "empty list must encode as [] not null")
+}
+
 func TestSession_ProbeCachedPerSession(t *testing.T) {
 	env := newTestEnv(t, twoChildren())
 	cookie := &http.Cookie{Name: sessionCookie, Value: "tok-alice"}

@@ -103,6 +103,24 @@ album:
   # Largest accepted upload, in MB (1..100).
   max_upload_mb: 25
 
+# Banners on the main screen: a tap dismisses one, and it comes back per its
+# frequency. Dismissal is stored per device in the browser, nothing on the
+# server. A file that sets `banners` replaces this whole list (so `banners: []`
+# shows none); to switch one off keep it with `enabled: false`.
+banners:
+  - id: vitamin_d            # unique; names the per-device dismissal key
+    enabled: true
+    type: reminder           # reminder | info | warning (look only)
+    icon: "💧"               # optional emoji
+    message:                 # en | be | ru; the PWA falls back to ru, en, be
+      ru: "Дать малышу капельку витамина D"
+      be: "Даць малому кропельку вітаміна D"
+      en: "Give the baby a drop of vitamin D"
+    frequency:
+      mode: daily            # once | daily | interval
+      at: "08:00"            # daily: back after the next HH:MM (viewer's local time)
+      # every: 6h            # interval: back this long after the tap
+
 # Periodic backups (internal/backup), same block in every Miranda service.
 # Off by default: dir is deployment-specific (production: the NAS mount,
 # /home/archer/.backups/miranda-baby-terminal). When enabled, every run packs album.db and push.db (snapshots), config/*.yaml, .env and data/tls (the pinned upstream CA certificates)

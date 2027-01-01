@@ -152,7 +152,9 @@ equals the card's (§5.1). See README.md.
 - **A journal database** — the medical card is the single source of truth (C3); only push subscriptions and the photo album are stored here.
 - **Offline queueing / offline app shell** — online-only; the offline banner
   disables writes (§7.5).
-- **Reminders** — no scheduled/time-based notifications. Event push
+- **Reminders** — no scheduled/time-based notifications (the config-driven
+  main-screen `banners[]`, e.g. the daily 08:00 vitamin D one, are in-app
+  hints only, dismissed per device in localStorage). Event push
   (start/finish feeding or sleep, diaper) exists (§5.11); live updates while
   the app is open remain the /ws/state stream, a separate mechanism.
 - **Account management** — passkey/password management stays in Miranda's
