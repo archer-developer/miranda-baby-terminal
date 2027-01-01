@@ -160,6 +160,7 @@
   "walk_empty_hint": "Пока нет записей",
   "last_walk": "последняя прогулка: %s",
   "extra_open_feedings": "+%d незавершённых",
+  "vitd_reminder": "Дать малышу капельку витамина D",
   "value_clamped": "Значение приведено к диапазону %d–%d",
   "settings_child": "Малыш",
   "settings_language": "Язык",
